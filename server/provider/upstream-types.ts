@@ -29,10 +29,8 @@ export interface UpstreamContentPart {
   annotations?: UpstreamAnnotation[]
 }
 
-export interface UpstreamSummaryPart {
-  type: string
-  text?: string
-}
+/** OpenAI 使用结构化摘要段，Venice 的 Responses 转译模式直接返回各段文字。 */
+export type UpstreamSummaryPart = { type: string; text?: string } | string
 
 export interface UpstreamOutputItem {
   id?: string

@@ -5,6 +5,13 @@ export interface StreamEvent {
   data: Record<string, unknown>
 }
 
+/** Venice 转译模式的推理增量与 Responses 原始推理走同一通道，旧日志回放也在此归一。 */
+export function normalizeReasoningDelta<T extends StreamEvent>(event: T): T {
+  if (event.type !== 'response.reasoning.delta') return event
+  const type = 'response.reasoning_text.delta'
+  return { ...event, type, data: { ...event.data, type } }
+}
+
 /** 解析上游 SSE 字节流为事件序列。剥除 output_text.delta 的 obfuscation 干扰字段。 */
 export async function* parseSSEStream(
   body: ReadableStream<Uint8Array>,
@@ -67,5 +74,5 @@ function parseBlock(block: string): StreamEvent | null {
   if (type === 'response.output_text.delta' && 'obfuscation' in data) {
     delete data.obfuscation
   }
-  return { type, data }
+  return normalizeReasoningDelta({ type, data })
 }

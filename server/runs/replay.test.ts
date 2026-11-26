@@ -82,6 +82,18 @@ describe('compactRunEventsForReplay', () => {
     ])
   })
 
+  it('replays stored Venice reasoning under the same event name as a live stream', () => {
+    const stored = (seq: number, delta: string) =>
+      ev(seq, 'response.reasoning.delta', { type: 'response.reasoning.delta', item_id: 'r', delta })
+    expect(compactRunEventsForReplay([stored(1, '第一'), stored(2, '段')])).toEqual([
+      ev(2, 'response.reasoning_text.delta', {
+        type: 'response.reasoning_text.delta',
+        item_id: 'r',
+        delta: '第一段',
+      }),
+    ])
+  })
+
   it('merges raw reasoning deltas only within the same content part', () => {
     const compacted = compactRunEventsForReplay([
       ev(1, 'response.reasoning_text.delta', {

@@ -1,4 +1,5 @@
 import { responseDeltaIdentityKey } from '@shared/util/reasoningSummary'
+import { normalizeReasoningDelta } from '../provider/sse-parse'
 
 export interface ReplayableRunEvent {
   type: string
@@ -27,7 +28,8 @@ export function compactRunEventsForReplay<T extends ReplayableRunEvent>(events: 
   const compacted: T[] = []
   let previousKey: string | null = null
 
-  for (const ev of events) {
+  for (const storedEvent of events) {
+    const ev = normalizeReasoningDelta(storedEvent)
     const key = deltaReplayKey(ev)
     const previous = compacted.at(-1)
     if (key && previous && previousKey === key) {

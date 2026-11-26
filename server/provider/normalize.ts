@@ -8,7 +8,7 @@ import type {
 } from '@shared/types/domain'
 import { joinReasoningSummaryParts } from '@shared/util/reasoningSummary'
 import { mergeSearchAction, searchActionFromItem } from '@shared/util/searchActivity'
-import type { UpstreamResponse, UpstreamUsage } from './upstream-types'
+import type { UpstreamResponse, UpstreamSummaryPart, UpstreamUsage } from './upstream-types'
 
 export interface ParsedResponse {
   responseId: string | null
@@ -38,6 +38,10 @@ export function mapUsage(u: UpstreamUsage | undefined): MessageUsage {
   }
 }
 
+function summaryPartText(part: UpstreamSummaryPart): string {
+  return typeof part === 'string' ? part : (part.text ?? '')
+}
+
 /** 解析非流式 Response 对象的 output[]：拼接正文、收集引用与思考摘要。 */
 export function parseResponse(
   r: UpstreamResponse,
@@ -48,7 +52,7 @@ export function parseResponse(
   const processSteps: ProcessStep[] = []
   const annotations: UrlCitation[] = []
   const hasReasoningSummary = (r.output ?? []).some(
-    (item) => item.type === 'reasoning' && (item.summary ?? []).some((part) => part.text),
+    (item) => item.type === 'reasoning' && item.summary?.some(summaryPartText),
   )
 
   for (const item of r.output ?? []) {
@@ -89,7 +93,7 @@ export function parseResponse(
         }
       }
     } else if (item.type === 'reasoning') {
-      const summary = joinReasoningSummaryParts((item.summary ?? []).map((part) => part.text ?? ''))
+      const summary = joinReasoningSummaryParts((item.summary ?? []).map(summaryPartText))
       const raw = joinReasoningSummaryParts(
         (item.content ?? [])
           .filter((part) => part.type === 'reasoning_text')

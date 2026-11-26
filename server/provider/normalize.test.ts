@@ -49,6 +49,19 @@ describe('parseResponse', () => {
     expect(reasoningTextOf(parseResponse(response))).toBe('第一段推理\n\n第二段推理')
   })
 
+  it('reads Venice string summaries in order and keeps summary precedence over raw text', () => {
+    const parsed = parseResponse({
+      output: [
+        { type: 'reasoning', content: [{ type: 'reasoning_text', text: '原始推理' }] },
+        { type: 'reasoning', summary: ['第一段', '', '第二段'] },
+        { type: 'message', content: [{ type: 'output_text', text: '回答' }] },
+      ],
+    })
+
+    expect(parsed.processSteps).toEqual([{ kind: 'reasoning', text: '第一段\n\n第二段' }])
+    expect(parsed.text).toBe('回答')
+  })
+
   it('prefers a reasoning summary when summary and raw text are both present', () => {
     const response: UpstreamResponse = {
       output: [

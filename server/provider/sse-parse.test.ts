@@ -38,6 +38,18 @@ describe('parseSSEStream', () => {
     expect('obfuscation' in evs[0]!.data).toBe(false)
   })
 
+  it.each([
+    'data: {"type":"response.reasoning.delta","item_id":"r1","delta":"第一步"}',
+    'event: response.reasoning.delta\ndata: {"item_id":"r1","delta":"第一步"}',
+  ])('将 Venice 推理增量送入可见原始推理通道', async (frame) => {
+    expect(await collect(frame)).toEqual([
+      {
+        type: 'response.reasoning_text.delta',
+        data: { type: 'response.reasoning_text.delta', item_id: 'r1', delta: '第一步' },
+      },
+    ])
+  })
+
   it('忽略 [DONE] 与空块', async () => {
     const sse = 'data: [DONE]\n\n'
     expect(await collect(sse)).toHaveLength(0)
