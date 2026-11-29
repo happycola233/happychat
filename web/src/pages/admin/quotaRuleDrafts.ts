@@ -1,6 +1,5 @@
 import type { QuotaMetric, QuotaRule } from '@shared/types/domain'
 import {
-  QUOTA_MAX_RULES_PER_POLICY,
   QUOTA_MAX_RULE_PRIORITY,
   QUOTA_METRIC_LABELS,
   formatQuotaAmount,
@@ -35,8 +34,6 @@ export interface QuotaRuleDraft {
   /** 优先级（字符串形态：输入过程中允许为空） */
   priorityInput: string
 }
-
-export const QUOTA_RULE_LIMIT = QUOTA_MAX_RULES_PER_POLICY
 
 /** 豁免放行的范围：文字和生图 / 只放行文字 / 只放行生图，由计量口径决定。 */
 export type QuotaExemptionChoice = 'all' | 'chat' | 'image'

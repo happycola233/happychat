@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuotaRule } from '../types/domain'
 import {
-  QUOTA_MAX_RULES_PER_POLICY,
   QUOTA_MAX_RULE_PRIORITY,
   describeQuotaRule,
   describeQuotaRuleGroupTitle,
@@ -130,15 +129,11 @@ describe('normalizeQuotaRules', () => {
     expect(isQuotaUnlimited(normalizeQuotaRules(rules))).toBe(false)
   })
 
-  it('丢弃重复 id 并限制单策略规则数量', () => {
-    const rules = normalizeQuotaRules([monthlyCost(10), monthlyCost(20)])
-    expect(rules).toHaveLength(1)
-    expect(rules[0]?.limit).toEqual({ kind: 'amount', value: 10 })
-
-    const many = Array.from({ length: QUOTA_MAX_RULES_PER_POLICY + 5 }, (_, index) =>
-      monthlyCost(index + 1, `rule-${index}`),
+  it('丢弃重复 id 并按原顺序保留全部有效规则', () => {
+    const rules = Array.from({ length: 24 }, (_, index) =>
+      monthlyCost(index + 1, `rule-${index + 1}`),
     )
-    expect(normalizeQuotaRules(many)).toHaveLength(QUOTA_MAX_RULES_PER_POLICY)
+    expect(normalizeQuotaRules([...rules, monthlyCost(100, 'rule-1')])).toEqual(rules)
   })
 
   it('优先级归一化：缺失回落 0，小数取整，越界钳制', () => {

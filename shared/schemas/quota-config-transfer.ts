@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import {
-  QUOTA_MAX_RULES_PER_POLICY,
   QUOTA_MAX_RULE_PRIORITY,
   QUOTA_MAX_SCOPE_TARGETS,
   QUOTA_NOTE_MAX_LENGTH,
@@ -61,10 +60,7 @@ export const quotaConfigPolicySchema = z
     name: quotaPolicyNameSchema.optional(),
     description: z.string().trim().max(QUOTA_NOTE_MAX_LENGTH).nullable().optional(),
     isDefault: z.boolean().optional(),
-    rules: z
-      .array(quotaConfigRuleSchema)
-      .max(QUOTA_MAX_RULES_PER_POLICY, `单个策略最多 ${QUOTA_MAX_RULES_PER_POLICY} 条规则`)
-      .optional(),
+    rules: z.array(quotaConfigRuleSchema).optional(),
   })
   .strict()
 

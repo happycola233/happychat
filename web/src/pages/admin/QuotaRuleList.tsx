@@ -22,7 +22,6 @@ import type { AdminModelDTO, AdminModelGroupDTO } from '@shared/types/api'
 import { IconButton } from '../../components/ui/IconButton'
 import { QuotaRuleEditor } from './QuotaRuleEditor'
 import {
-  QUOTA_RULE_LIMIT,
   createQuotaRuleDraft,
   duplicateQuotaRuleDraft,
   moveQuotaRuleDraft,
@@ -197,10 +196,7 @@ export function QuotaRuleList({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const atLimit = drafts.length >= QUOTA_RULE_LIMIT
-
   const insert = (draft: QuotaRuleDraft, afterId?: string) => {
-    if (atLimit) return
     const index = afterId ? drafts.findIndex((item) => item.id === afterId) + 1 : drafts.length
     onChange([...drafts.slice(0, index), draft, ...drafts.slice(index)])
     setSelectedId(draft.id)
@@ -226,7 +222,7 @@ export function QuotaRuleList({
             {title}
             {drafts.length > 0 && (
               <span className="ml-1.5 text-xs font-normal tabular-nums text-neutral-400">
-                {drafts.length} / {QUOTA_RULE_LIMIT}
+                {drafts.length} 条
               </span>
             )}
           </h3>
@@ -239,11 +235,10 @@ export function QuotaRuleList({
         <button
           type="button"
           onClick={() => insert(createQuotaRuleDraft())}
-          disabled={atLimit}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-sky-300 dark:hover:bg-sky-500/10"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-sky-700 transition hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-500/10"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden />
-          {atLimit ? `最多 ${QUOTA_RULE_LIMIT} 条` : addLabel}
+          {addLabel}
         </button>
       </div>
 
@@ -305,7 +300,6 @@ export function QuotaRuleList({
               <div className="flex shrink-0 items-center gap-0.5">
                 <IconButton
                   label="复制这条规则"
-                  disabled={atLimit}
                   onClick={() => insert(duplicateQuotaRuleDraft(selected), selected.id)}
                 >
                   <Copy className="h-3.5 w-3.5" />

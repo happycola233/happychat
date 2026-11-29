@@ -13,7 +13,6 @@ import type {
 } from '../types/domain'
 import { QUOTA_HOURLY_WINDOW_MAX_HOURS, describeQuotaWindow } from './quotaWindow'
 
-export const QUOTA_MAX_RULES_PER_POLICY = 12
 export const QUOTA_MAX_SCOPE_TARGETS = 200
 export const QUOTA_RULE_LABEL_MAX_LENGTH = 40
 export const QUOTA_POLICY_NAME_MAX_LENGTH = 40
@@ -199,7 +198,6 @@ export function normalizeQuotaRules(value: unknown): QuotaRule[] {
   for (const item of value) {
     const rule = normalizeQuotaRule(item)
     if (!rule || seenIds.has(rule.id)) continue
-    if (rules.length >= QUOTA_MAX_RULES_PER_POLICY) break
     rules.push(rule)
     seenIds.add(rule.id)
   }

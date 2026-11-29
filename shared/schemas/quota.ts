@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import {
-  QUOTA_MAX_RULES_PER_POLICY,
   QUOTA_MAX_RULE_PRIORITY,
   QUOTA_MAX_SCOPE_TARGETS,
   QUOTA_NOTE_MAX_LENGTH,
@@ -100,7 +99,6 @@ export const quotaRuleSchema = z
 
 export const quotaRulesSchema = z
   .array(quotaRuleSchema)
-  .max(QUOTA_MAX_RULES_PER_POLICY, `单个策略最多 ${QUOTA_MAX_RULES_PER_POLICY} 条规则`)
   .refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length, '规则 id 不能重复')
 
 export const quotaPolicyNameSchema = z

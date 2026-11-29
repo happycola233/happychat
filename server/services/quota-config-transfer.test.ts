@@ -82,8 +82,13 @@ describe('额度策略导入导出', () => {
     expect(preview.summary).toMatchObject({ unchanged: 2, update: 0, create: 0 })
   })
 
-  it('按名称匹配已有策略并替换规则，名称引用解析成 ID', async () => {
-    const preview = await transfer.importQuotaConfig(
+  it('按名称匹配已有策略并完整替换超过 12 条规则，名称引用解析成 ID', async () => {
+    const additionalRules: QuotaRule[] = Array.from({ length: 22 }, (_, index) => ({
+      ...monthly,
+      id: `extra-${index + 1}`,
+      scope: { type: 'all' },
+    }))
+    const applied = await transfer.importQuotaConfig(
       doc([
         {
           name: 'Free',
@@ -101,20 +106,24 @@ describe('额度策略导入导出', () => {
               limit: { kind: 'amount', value: 10 },
               window: { type: 'calendar', period: 'day' },
             },
+            ...additionalRules,
           ],
         },
       ]),
       'apply',
     )
-    expect(preview.applied).toBe(true)
-    expect(preview.items[0]).toMatchObject({ action: 'update', id: 'p-free', changes: ['规则'] })
-    expect(preview.items[0]?.notes).toContain('按名称匹配到已有策略')
+    expect(applied.applied).toBe(true)
+    expect(applied.items[0]).toMatchObject({ action: 'update', id: 'p-free', changes: ['规则'] })
+    expect(applied.items[0]?.notes).toContain('按名称匹配到已有策略')
     const rules = storedPolicy('p-free')!.rules
     expect(rules[0]).toMatchObject({
       scope: { type: 'models', modelIds: ['m-luna'], mode: 'each' },
       window: { type: 'total' },
     })
     expect(rules[1]).toMatchObject({ metric: 'images', priority: 0 })
+    expect(rules.slice(2)).toEqual(additionalRules)
+    const exported = await transfer.exportQuotaConfig(['p-free'])
+    expect(exported.policies[0]?.rules?.map((rule) => rule.id)).toEqual(rules.map((rule) => rule.id))
   })
 
   it('同名模型必须用 ID 引用，任一条出错整份不生效', async () => {

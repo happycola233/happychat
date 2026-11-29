@@ -254,6 +254,39 @@ describe('管理端限额接口', () => {
     expect((await request(`/api/admin/quota/users/${userId}`, userCookie)).status).toBe(403)
   })
 
+  it('超过 12 条的策略规则可新建、预览、更新并参与限额判定', async () => {
+    const rules = Array.from({ length: 24 }, (_, index) => ({
+      ...dailyRequests,
+      id: `rule-${index + 1}`,
+    }))
+    const ruleIds = rules.map((rule) => rule.id)
+    const policy = await createPolicy(rules)
+    expect(policy.rules.map((rule) => rule.id)).toEqual(ruleIds)
+
+    const blockingRule = { ...rules.at(-1)!, limit: { kind: 'amount', value: 0 } }
+    const draftRules = [...rules.slice(0, -1), blockingRule]
+    const previewResponse = await request('/api/admin/quota/preview', adminCookie, {
+      method: 'POST',
+      body: JSON.stringify({ userId, policyId: policy.id, draftRules }),
+    })
+    expect(previewResponse.status).toBe(200)
+    const { preview } = (await previewResponse.json()) as { preview: QuotaPreviewDTO }
+    expect(preview.blockedRules.map((rule) => rule.ruleId)).toEqual([blockingRule.id])
+
+    const saved = await request(`/api/admin/quota/policies/${policy.id}`, adminCookie, {
+      method: 'PATCH',
+      body: JSON.stringify({ rules: draftRules }),
+    })
+    expect(saved.status).toBe(200)
+
+    const quotaResponse = await request('/api/quota/me', userCookie)
+    const { quota } = (await quotaResponse.json()) as { quota: MyQuotaDTO }
+    expect(quota.rules.map((rule) => rule.ruleId)).toEqual(ruleIds)
+
+    const { checkQuota } = await import('../services/quota')
+    expect(await checkQuota(userId, modelId)).toMatchObject({ ok: false, ruleId: blockingRule.id })
+  })
+
   it('策略 CRUD 与默认策略切换', async () => {
     const created = await createPolicy([dailyRequests], '测试账号')
     expect(created.isDefault).toBe(true)

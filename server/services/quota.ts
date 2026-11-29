@@ -190,12 +190,17 @@ async function listQuotaModels(userId: string): Promise<QuotaModelRow[]> {
     .orderBy(models.sort, models.displayName)
 }
 
+/** 将 ID 列表作为单个 JSON 参数传入，避免规则较多时超过 SQLite 的绑定参数数量上限。 */
+function selectIdsFromJson(ids: string[]): SQL {
+  return sql`(select value from json_each(${JSON.stringify(ids)}))`
+}
+
 async function listGroupNames(groupIds: string[]): Promise<Map<string, string>> {
   if (groupIds.length === 0) return new Map()
   const rows = await db
     .select({ id: modelGroups.id, name: modelGroups.name })
     .from(modelGroups)
-    .where(inArray(modelGroups.id, groupIds))
+    .where(inArray(modelGroups.id, selectIdsFromJson(groupIds)))
   return new Map(rows.map((row) => [row.id, row.name]))
 }
 
@@ -215,7 +220,7 @@ async function listQuotaCycles(userId: string, ruleIds: string[]): Promise<Quota
       endsAt: quotaCycles.endsAt,
     })
     .from(quotaCycles)
-    .where(and(eq(quotaCycles.userId, userId), inArray(quotaCycles.ruleId, ruleIds)))
+    .where(and(eq(quotaCycles.userId, userId), inArray(quotaCycles.ruleId, selectIdsFromJson(ruleIds))))
   return rows.map((row) => ({
     ...row,
     startedAt: row.startedAt.getTime(),
