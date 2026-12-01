@@ -30,6 +30,42 @@ describe('Markdown code blocks', () => {
     expect(html).not.toContain('overflow-hidden')
   })
 
+  it('folds long finished code to its first lines with an expand button', () => {
+    const source = Array.from({ length: 40 }, (_, index) => `const value${index} = ${index}`)
+    const html = renderToStaticMarkup(<Markdown text={['```ts', ...source, '```'].join('\n')} />)
+
+    expect(html).toContain('data-fold="head"')
+    expect(html).toContain('hc-code-folded')
+    expect(html).toContain('展开全部 40 行')
+    expect(html).toContain('aria-label="展开代码"')
+  })
+
+  it('keeps short code fully visible without fold controls', () => {
+    const html = renderToStaticMarkup(<Markdown text={'```ts\nconst a = 1\n```'} />)
+
+    expect(html).not.toContain('data-fold')
+    expect(html).not.toContain('展开代码')
+  })
+
+  it('follows the newest lines of a long code block that is still streaming', () => {
+    const source = Array.from({ length: 20 }, (_, index) => `print(${index})`)
+    const html = renderToStaticMarkup(
+      <Markdown text={['```python', ...source].join('\n')} animate />,
+    )
+
+    expect(html).toContain('data-fold="tail"')
+    expect(html).not.toContain('展开全部')
+  })
+
+  it('does not fold code inside reasoning', () => {
+    const source = Array.from({ length: 40 }, (_, index) => `step ${index}`)
+    const html = renderToStaticMarkup(
+      <Markdown text={['```text', ...source, '```'].join('\n')} variant="reasoning" />,
+    )
+
+    expect(html).not.toContain('data-fold')
+  })
+
   it('keeps reasoning code copy buttons static inside the collapsible track', () => {
     const html = renderToStaticMarkup(
       <Markdown text={'```ts\nconst a = 1\n```'} variant="reasoning" />,
@@ -131,6 +167,13 @@ describe('Markdown CJK-friendly emphasis', () => {
     const html = renderToStaticMarkup(<Markdown text={text} />)
 
     expect(html).toContain(expected)
+  })
+
+  it('keeps single tildes in ranges as plain text', () => {
+    const html = renderToStaticMarkup(<Markdown text={'今天 15~20℃，明天 18~25℃。'} />)
+
+    expect(html).not.toContain('<del>')
+    expect(html).toContain('今天 15~20℃，明天 18~25℃。')
   })
 
   it('supports CJK punctuation next to both opening and closing delimiters', () => {

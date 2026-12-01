@@ -98,3 +98,15 @@ describe('HTML export artifacts', () => {
     expect(userOnly).not.toContain(`addEventListener('message'`)
   })
 })
+
+describe('HTML export Markdown', () => {
+  it('keeps single tildes in ranges as plain text while double tildes strike through', () => {
+    const html = buildHtml(
+      source([message('assistant', '今天 15~20℃，明天 18~25℃。~~作废~~')], false),
+      options,
+    )
+
+    expect(html).toContain('今天 15~20℃，明天 18~25℃。')
+    expect(html).toContain('<del>作废</del>')
+  })
+})

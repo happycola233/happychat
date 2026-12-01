@@ -19,7 +19,7 @@ import type { PluggableList } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import rehypeKatex from 'rehype-katex'
 import rehypeHighlight from 'rehype-highlight'
-import { Check, Code2 } from 'lucide-react'
+import { Check } from 'lucide-react'
 import {
   ARTIFACT_BLOCK_LANGUAGE,
   artifactLabel,
@@ -30,6 +30,7 @@ import {
 import { copyToClipboard } from '../lib/clipboard'
 import { toast } from '../store/toast'
 import { MermaidBlock } from './MermaidBlock'
+import { CodeBlockFrame } from './CodeBlock'
 import { ArtifactBlock } from './ArtifactBlock'
 import { CopyIcon } from './icons'
 import {
@@ -225,61 +226,6 @@ function reactTextFrom(node: ReactNode): string {
   return ''
 }
 
-function CodeBlockFrame({ children, variant }: { children?: ReactNode; variant: MarkdownVariant }) {
-  const ref = useRef<HTMLPreElement>(null)
-  const [copied, setCopied] = useState(false)
-  const language = languageFrom(children)
-  const copy = () => {
-    const t = ref.current?.textContent ?? ''
-    void copyToClipboard(t).then((ok) => {
-      if (!ok) {
-        toast.error('复制失败')
-        return
-      }
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }
-  return (
-    // overflow-clip 只裁圆角、不建滚动容器，复制按钮的 sticky 才能相对外层滚动区生效。
-    <div
-      className={clsx(
-        'hc-code-block overflow-clip rounded-[1.35rem] bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50',
-        variant === 'reasoning' ? 'hc-code-block-compact my-2' : 'my-4',
-      )}
-    >
-      <div className="hc-code-block-header flex items-center gap-1.5 pt-1.5 pr-12 pl-4 text-xs font-medium">
-        <Code2 className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate">{language}</span>
-      </div>
-      {/* 复制按钮挂在紧随顶栏的零高度轨道上：顶栏滚出视口后，按钮仍停在代码块可视区顶部。 */}
-      <div
-        className={clsx('hc-code-copy-rail', variant === 'message' && 'hc-code-copy-rail-sticky')}
-      >
-        <div className="hc-code-copy-slot pointer-events-none absolute right-4 bottom-0 flex items-center pt-1.5">
-          <button
-            onClick={copy}
-            className="pointer-events-auto rounded-md bg-neutral-100 p-1 text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700 dark:hover:text-white"
-            aria-label="复制代码"
-            title="复制代码"
-          >
-            {copied ? <Check className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-      <pre
-        ref={ref}
-        className={clsx(
-          'overflow-x-auto px-4 pt-3 font-mono',
-          variant === 'reasoning' ? 'pb-4 text-xs leading-5' : 'pb-5 text-[13px] leading-5',
-        )}
-      >
-        {children}
-      </pre>
-    </div>
-  )
-}
-
 /**
  * 流式分块渲染时，当前顶层块是否已经定型（后面已有新块，或它本身是已闭合的 Artifact 代码块）。
  * 整篇静态渲染不提供该值，默认即为定型。
@@ -297,28 +243,33 @@ function PreBlock({
 }) {
   const language = languageIdFrom(children)
   const blockSettled = useContext(StreamingBlockSettledContext)
+  const growing = streaming && !blockSettled
   // 只有回答正文运行 Artifact；思考与 commentary 中的同类代码块保持代码展示。
   if (variant === 'message' && isArtifactLanguage(language)) {
     return (
       <ArtifactBlock
         source={codeTextFrom(children)}
         code={codeElementFrom(children)}
-        complete={!streaming || blockSettled}
+        complete={!growing}
       />
     )
   }
+  const codeBlock = (
+    <CodeBlockFrame
+      variant={variant}
+      languageId={language}
+      languageLabel={languageFrom(children)}
+      source={codeTextFrom(children)}
+      growing={growing}
+    >
+      {children}
+    </CodeBlockFrame>
+  )
   if (!streaming && language === 'mermaid') {
-    const source = codeTextFrom(children)
-    return (
-      <MermaidBlock
-        source={source}
-        variant={variant}
-        fallback={<CodeBlockFrame variant={variant}>{children}</CodeBlockFrame>}
-      />
-    )
+    return <MermaidBlock source={codeTextFrom(children)} variant={variant} fallback={codeBlock} />
   }
 
-  return <CodeBlockFrame variant={variant}>{children}</CodeBlockFrame>
+  return codeBlock
 }
 
 function tableText(table: HTMLTableElement): string {

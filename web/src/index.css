@@ -908,6 +908,8 @@ html.hc-ios .hc-chat-scroll {
  */
 .hc-code-block {
   --hc-code-header-height: 2.5rem;
+  /* 中途「收起」长代码后滚回代码块时，停在与吸顶按钮相同的位置。 */
+  scroll-margin-top: var(--hc-code-sticky-top, 0px);
 }
 .hc-code-block-compact {
   --hc-code-header-height: 2.25rem;
@@ -924,6 +926,29 @@ html.hc-ios .hc-chat-scroll {
 .hc-code-copy-rail-sticky {
   position: sticky;
   top: calc(var(--hc-code-sticky-top, 0px) + var(--hc-code-header-height));
+}
+/*
+ * 长代码折叠（codeBlockView.ts）：完整代码块露出开头几行、底部渐隐；仍在生成的代码块固定同一高度，
+ * 跟随最新几行、顶部渐隐。两种状态等高，生成结束时页面不跳动。
+ * overflow-y 必须显式 hidden：横向已是 auto，纵向留 visible 会被浏览器算成 auto，
+ * 变成嵌套滚动区，上下翻阅对话时吞掉滚轮。渐隐露出的是代码块自身底色，浅色 / 深色无需分别配色。
+ */
+.hc-code-folded {
+  max-height: calc(var(--hc-code-fold-lines) * 1.25rem + 0.75rem);
+  overflow-y: hidden;
+  /* 横向滚动条会落在渐隐区里半隐半现；折叠预览不显示它，仍可用触控板或 Shift + 滚轮横向滚动。 */
+  scrollbar-width: none;
+}
+.hc-code-folded::-webkit-scrollbar {
+  display: none;
+}
+.hc-code-folded[data-fold='head'] {
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 4.5rem), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 4.5rem), transparent);
+}
+.hc-code-folded[data-fold='tail'] {
+  -webkit-mask-image: linear-gradient(to top, black calc(100% - 3.5rem), transparent);
+  mask-image: linear-gradient(to top, black calc(100% - 3.5rem), transparent);
 }
 .hc-mermaid-block {
   contain: content;

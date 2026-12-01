@@ -40,7 +40,7 @@ import type { ExportAttachment, ExportSource } from './types'
  */
 const markdownProcessor = unified()
   .use(remarkParse)
-  .use(remarkGfm)
+  .use(remarkGfm, { singleTilde: false })
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(rehypeRaw)
   .use(rehypeSanitize)
@@ -144,7 +144,7 @@ export function buildHtml(source: ExportSource, options: ExportOptions): string 
   let hasArtifacts = false
   const answerProcessor = unified()
     .use(remarkParse)
-    .use(remarkGfm)
+    .use(remarkGfm, { singleTilde: false })
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(rehypeRaw)
     .use(rehypeSanitize)

@@ -318,6 +318,42 @@ export function RoutineIcon(props: IconProps) {
   )
 }
 
+/** ChatGPT sprite `codex-icon-text-wrap-light-20`：代码块开启自动换行。 */
+export function TextWrapIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M15.828 2.672c.375 0 .672.297.672.656v13.344a.664.664 0 0 1-1.328 0V3.328a.66.66 0 0 1 .656-.656M9.078 6c1.188 0 2.188.36 2.906 1 .72.656 1.094 1.578 1.094 2.578 0 1.188-.36 2.125-1.125 2.766-.656.531-1.515.765-2.453.812l-.422.016h-3.39l1.156 1.156a.65.65 0 0 1 0 .938.68.68 0 0 1-.938 0l-2.14-2.141a.886.886 0 0 1 0-1.25l2.14-2.14a.68.68 0 0 1 .938 0 .65.65 0 0 1 0 .937l-1.157 1.156h3.751c.78-.047 1.312-.234 1.671-.515.375-.313.641-.829.641-1.735 0-.656-.234-1.203-.672-1.594-.422-.375-1.078-.656-2-.656h-5a.664.664 0 0 1 0-1.328z" />
+    </svg>
+  )
+}
+
+/** ChatGPT sprite `codex-icon-text-overflow-light-20`：代码块取消自动换行，长行横向滚动。 */
+export function TextOverflowIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M10 12.672c.375 0 .672.297.672.656v3.344c0 .36-.297.656-.672.656a.674.674 0 0 1-.672-.656v-3.344c0-.36.313-.656.672-.656M13.703 7.031a.65.65 0 0 1 .938 0l2.312 2.328c.36.344.36.938 0 1.282l-2.312 2.328a.65.65 0 0 1-.938 0 .65.65 0 0 1 0-.938l1.36-1.36H3.328A.664.664 0 0 1 2.672 10c0-.36.297-.672.656-.672h11.735l-1.36-1.36a.65.65 0 0 1 0-.937M10 2.672c.375 0 .672.297.672.656v3.344c0 .36-.297.656-.672.656a.674.674 0 0 1-.672-.656V3.328c0-.36.313-.656.672-.656" />
+    </svg>
+  )
+}
+
+/** ChatGPT sprite `codex-icon-chevron-down-md-light-20`。 */
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M14.531 7.86a.68.68 0 0 1 .938 0 .65.65 0 0 1 0 .937l-4.703 4.719a1.085 1.085 0 0 1-1.532 0l-4.703-4.72a.65.65 0 0 1 0-.937.68.68 0 0 1 .938 0L10 12.391z" />
+    </svg>
+  )
+}
+
+/** ChatGPT sprite `codex-icon-chevron-up-md-light-20`。 */
+export function ChevronUpIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M14.531 12.14c.25.25.688.25.938 0a.65.65 0 0 0 0-.937l-4.703-4.719a1.085 1.085 0 0 0-1.532 0l-4.703 4.72a.65.65 0 0 0 0 .937c.25.25.688.25.938 0L10 7.609z" />
+    </svg>
+  )
+}
+
 export function ArrowUpIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" {...props}>
