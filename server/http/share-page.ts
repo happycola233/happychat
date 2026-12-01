@@ -1,6 +1,7 @@
 import type { ContentPart } from '@shared/types/domain'
 import { textFromContent } from '@shared/util/contentText'
 import { summarizeArtifactBlocks } from '@shared/util/artifactBlocks'
+import { stripInlineCitations } from '@shared/util/citations'
 
 const DEFAULT_SHARE_TITLE = '分享的对话'
 const DEFAULT_SHARE_DESCRIPTION = '来自 HappyChat 的公开对话'
@@ -43,7 +44,9 @@ export function buildShareDescription(messages: SharePreviewMessage[]): string {
     messages.find((item) => textFromContent(item.content).trim())
   if (!message) return DEFAULT_SHARE_DESCRIPTION
 
-  const singleLineText = summarizeArtifactBlocks(textFromContent(message.content))
+  const singleLineText = stripInlineCitations(
+    summarizeArtifactBlocks(textFromContent(message.content)),
+  )
     .replace(/\s+/g, ' ')
     .trim()
   return truncatePreviewText(singleLineText)

@@ -8,6 +8,7 @@ import type {
 import type { ContentPart, ModelParams, ReasoningEffort } from '@shared/types/domain'
 import { textFromContent } from '@shared/util/contentText'
 import { summarizeArtifactBlocks } from '@shared/util/artifactBlocks'
+import { stripInlineCitations } from '@shared/util/citations'
 import { DEFAULT_CONTEXT_POLICY, isContextAttachment } from '@shared/util/contextPolicy'
 import { normalizeModelCapabilities } from '@shared/util/modelCapabilities'
 import { costUsd as estimateCostUsd } from '@shared/util/cost'
@@ -705,10 +706,10 @@ export async function searchConversations(
       })
     } else {
       const path = buildPath(byConversation.get(conv.id) ?? [], conv.activeLeafId)
-      // Artifact 源码不参与匹配：搜「div」「const」不该命中每一条带 Artifact 的回答，标题仍可搜到。
+      // Artifact 源码与引用网址不参与匹配：搜「div」「const」不该命中每一条带 Artifact 的回答，标题仍可搜到。
       let hit: { msg: (typeof path)[number]; text: string } | undefined
       for (const msg of path) {
-        const text = summarizeArtifactBlocks(textFromContent(msg.content))
+        const text = stripInlineCitations(summarizeArtifactBlocks(textFromContent(msg.content)))
         if (text.toLocaleLowerCase().includes(needle)) {
           hit = { msg, text }
           break

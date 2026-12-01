@@ -3,8 +3,8 @@ import type { Element, ElementContent, Root } from 'hast'
 // 新到达文字的包裹类名；淡入动画定义见 index.css 的 .hc-stream-seg。
 const SEGMENT_CLASS = 'hc-stream-seg'
 
-// 代码块 / 行内代码 / 公式 / 矢量图内部不拆分：保留原节点，避免破坏高亮、KaTeX 与语义。
-const SKIP_TAGS = new Set(['code', 'pre', 'script', 'style', 'svg', 'math'])
+// 代码块 / 行内代码 / 公式 / 矢量图 / 引用胶囊内部不拆分：保留原节点，避免破坏高亮、KaTeX 与语义。
+const SKIP_TAGS = new Set(['code', 'pre', 'script', 'style', 'svg', 'math', 'cite'])
 
 function classList(node: Element): string[] {
   const value = node.properties?.className

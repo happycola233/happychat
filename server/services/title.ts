@@ -3,6 +3,7 @@ import { DEFAULT_TITLE_PROMPT } from '@shared/constants'
 import type { MessageUsage, ModelPricing, UsageOutcome } from '@shared/types/domain'
 import { textFromContent } from '@shared/util/contentText'
 import { summarizeArtifactBlocks } from '@shared/util/artifactBlocks'
+import { stripInlineCitations } from '@shared/util/citations'
 import { calculateRequestCost, imageCostAmounts } from '@shared/util/cost'
 import { freezeRunPricing } from './model-pricing'
 import { isRouteFault, orderRouteCandidates, routeHealth, type RouteTarget } from './model-routes'
@@ -307,7 +308,7 @@ export async function maybeGenerateTitle(conversationId: string, runId?: string)
     const content = recent
       .map(
         (m) =>
-          `${m.role === 'user' ? 'User' : 'Assistant'}: ${summarizeArtifactBlocks(textFromContent(m.content)).slice(0, 500)}`,
+          `${m.role === 'user' ? 'User' : 'Assistant'}: ${stripInlineCitations(summarizeArtifactBlocks(textFromContent(m.content))).slice(0, 500)}`,
       )
       .join('\n')
 

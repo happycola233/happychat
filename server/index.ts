@@ -25,6 +25,7 @@ import { quotaRoutes } from './routes/quota'
 import { isVersionedAssetPath, productionWebCacheMiddleware } from './http/web-cache'
 import { hostFramePolicyMiddleware } from './http/frame-policy'
 import { artifactAssetRoutes } from './routes/artifact-assets'
+import { siteProfileRoutes } from './routes/site-profiles'
 import { resolveClientIp } from './http/client-ip'
 import { renderSharePageHtml, resolvePublicRequestUrl } from './http/share-page'
 import { recoverInterruptedRuns } from './runs/manager'
@@ -70,6 +71,7 @@ app.route('/api/announcements/images', announcementImageRoutes)
 app.route('/api/announcements', announcementRoutes)
 app.route('/api/quota', quotaRoutes)
 app.route('/api/artifact-assets', artifactAssetRoutes)
+app.route('/api/site-profiles', siteProfileRoutes)
 
 // 生产环境：由后端静态托管构建后的前端（单体部署）
 const isProd = env.NODE_ENV === 'production'

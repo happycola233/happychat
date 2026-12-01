@@ -205,26 +205,6 @@ describe('assistant message branch action', () => {
 })
 
 describe('assistant citation source chips', () => {
-  it('hides source chips while the code-level display switch is off', () => {
-    const message: MessageDTO = {
-      ...assistantMessage(),
-      annotations: [
-        {
-          type: 'url_citation',
-          url: 'https://example.com/source',
-          title: '示例来源',
-          start_index: 0,
-          end_index: 2,
-        },
-      ],
-    }
-
-    const html = renderMessage(message)
-
-    expect(html).not.toContain('https://example.com/source')
-    expect(html).not.toContain('示例来源')
-  })
-
   it('never turns non-http citation schemes into clickable links', () => {
     const message: MessageDTO = {
       ...assistantMessage(),
@@ -453,5 +433,80 @@ describe('assistant retry status', () => {
     expect(html).toContain('已生成的内容会先保留')
     expect(html).not.toContain('HTTP 200')
     expect(html).not.toContain('scaleX(')
+  })
+})
+
+describe('assistant message citations', () => {
+  const answer =
+    '他已复职。 ([nvidianews.nvidia.com](https://nvidianews.nvidia.com/news/letter?utm_source=openai))'
+
+  it('turns inline web search citations into source chips and a sources button', () => {
+    const html = renderMessage(
+      assistantMessage('complete', {
+        content: [{ type: 'output_text', text: answer }],
+        annotations: [
+          {
+            type: 'url_citation',
+            url: 'https://nvidianews.nvidia.com/news/letter?utm_source=openai',
+            title: 'A Message to Our Company',
+            start_index: 6,
+            end_index: answer.length,
+          },
+        ],
+      }),
+    )
+
+    expect(html).toContain('aria-label="来源：nvidianews.nvidia.com"')
+    expect(html).toContain('他已复职。<a')
+    expect(html).not.toContain('(<a')
+    expect(html).toContain('data-testid="message-sources"')
+  })
+
+  it('places citations that only mark a cited span after that span', () => {
+    const text = '听证会定在周三。后续还有安排。'
+    const html = renderMessage(
+      assistantMessage('complete', {
+        content: [{ type: 'output_text', text }],
+        annotations: [
+          {
+            type: 'url_citation',
+            url: 'https://banking.senate.gov/hearings',
+            title: 'Hearings',
+            start_index: 0,
+            end_index: '听证会定在周三。'.length,
+          },
+          {
+            type: 'url_citation',
+            url: 'https://www.reuters.com/world/',
+            title: 'World',
+            start_index: 0,
+            end_index: '听证会定在周三。'.length,
+          },
+        ],
+      }),
+    )
+
+    expect(html).toContain('aria-label="来源：banking.senate.gov 等 2 个网页"')
+    expect(html).toContain('+1')
+    expect(html).toContain('后续还有安排。')
+  })
+
+  it('offers searched pages through the sources button even without citations', () => {
+    const html = renderMessage(
+      assistantMessage('complete', {
+        processSteps: [
+          {
+            kind: 'search',
+            action: { type: 'search', sources: [{ url: 'https://example.com/a' }] },
+          },
+        ],
+      }),
+    )
+
+    expect(html).toContain('data-testid="message-sources"')
+  })
+
+  it('omits the sources button when nothing was searched or cited', () => {
+    expect(renderMessage(assistantMessage())).not.toContain('data-testid="message-sources"')
   })
 })

@@ -257,6 +257,16 @@ export interface ProviderTestResult {
 
 // ===================== 会话 / 消息 =====================
 
+/** 引用来源网站的展示信息；拿不到时字段为 null，前端改用主机名与通用图标。 */
+export interface SiteProfileDTO {
+  /** 去掉 `www.` 的小写主机名，与引用胶囊的主机名标签一致。 */
+  host: string
+  name: string | null
+  iconUrl: string | null
+  /** 服务端仍在获取该网站的信息，稍后再取。 */
+  pending: boolean
+}
+
 export interface MessageDTO {
   id: string
   /** 用户消息的时间轴收藏；旧分享快照中可能不存在。 */

@@ -1,14 +1,16 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react'
 
 /**
- * 原生 popover 浮层的锚定定位：与触发器右缘对齐，优先放在下方，空间不足时翻到上方，
- * 并随窗口尺寸与任意滚动容器滚动重新计算。浮层进入顶层，不会被表格或滚动区裁切。
+ * 原生 popover 浮层的锚定定位：默认与触发器右缘对齐（`align='start'` 时与左缘对齐），
+ * 优先放在下方，空间不足时翻到上方，并随窗口尺寸与任意滚动容器滚动重新计算。
+ * 浮层进入顶层，不会被表格或滚动区裁切。
  */
 export function useAnchoredPopoverPosition(
   open: boolean,
   triggerRef: RefObject<HTMLElement | null>,
   panelRef: RefObject<HTMLElement | null>,
   preferredWidth: number,
+  align: 'start' | 'end' = 'end',
 ): CSSProperties | undefined {
   const [position, setPosition] = useState<CSSProperties>()
 
@@ -27,7 +29,10 @@ export function useAnchoredPopoverPosition(
         width,
         left: Math.max(
           padding,
-          Math.min(trigger.right - width, window.innerWidth - width - padding),
+          Math.min(
+            align === 'start' ? trigger.left : trigger.right - width,
+            window.innerWidth - width - padding,
+          ),
         ),
         top: placeBelow ? trigger.bottom + gap : undefined,
         bottom: placeBelow ? undefined : window.innerHeight - trigger.top + gap,
@@ -41,7 +46,7 @@ export function useAnchoredPopoverPosition(
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [open, triggerRef, panelRef, preferredWidth])
+  }, [open, triggerRef, panelRef, preferredWidth, align])
 
   return position
 }

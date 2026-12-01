@@ -2439,3 +2439,13 @@ html.hc-sidebar-resizing * {
     stroke-dashoffset: 0;
   }
 }
+
+/* 引用胶囊的站点名从主机名换成网站名称时淡入，避免文字突变（CitationChip.tsx）。 */
+.hc-citation-label-in {
+  animation: hc-fade-in 0.2s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hc-citation-label-in {
+    animation: none;
+  }
+}

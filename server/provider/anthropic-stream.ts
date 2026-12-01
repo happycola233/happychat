@@ -1,3 +1,5 @@
+import type { SearchSource } from '@shared/types/domain'
+import { normalizeSources } from '@shared/util/searchActivity'
 import { isPlainObject } from './params'
 import type { StreamEvent } from './sse-parse'
 import type { AnthropicContentBlock, AnthropicUsage } from './anthropic'
@@ -17,6 +19,8 @@ export type AnthropicStreamEffect =
       index: number
       toolUseId: string
       errorCode?: string
+      /** 搜索成功时读到的网页（带标题）。 */
+      sources?: SearchSource[]
     }
   | { type: 'code_execution_error'; index: number; toolUseId: string; errorCode: string }
 
@@ -115,6 +119,7 @@ export class AnthropicStreamAccumulator {
           typeof block.tool_use_id === 'string'
         ) {
           const resultError = isPlainObject(block.content) ? block.content : null
+          const sources = normalizeSources(block.content)
           effects.push({
             type: 'web_search_result',
             index,
@@ -122,6 +127,7 @@ export class AnthropicStreamAccumulator {
             ...(typeof resultError?.error_code === 'string'
               ? { errorCode: resultError.error_code }
               : {}),
+            ...(sources.length ? { sources } : {}),
           })
         } else if (
           block.type === 'code_execution_tool_result' &&

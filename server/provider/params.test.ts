@@ -294,6 +294,7 @@ describe('buildResponseBody', () => {
     const body = buildResponseBody({
       model: model({
         replayProviderContext: false,
+        defaultWebSearch: false,
         hardParams: { include: ['reasoning.encrypted_content'] },
       }),
       input: [],
@@ -302,6 +303,28 @@ describe('buildResponseBody', () => {
     })
 
     expect(body.include).toEqual(['reasoning.encrypted_content'])
+  })
+
+  it('asks for every page web search read only while web search is on', () => {
+    const withSearch = buildResponseBody({
+      model: model({ hardParams: { include: ['reasoning.encrypted_content'] } }),
+      input: [],
+      instructions: null,
+      stream: true,
+    })
+    const withoutSearch = buildResponseBody({
+      model: model(),
+      input: [],
+      instructions: null,
+      userParams: { web_search: false },
+      stream: true,
+    })
+
+    expect(withSearch.include).toEqual([
+      'web_search_call.action.sources',
+      'reasoning.encrypted_content',
+    ])
+    expect(withoutSearch).not.toHaveProperty('include')
   })
 
   it.each(['max', 'vendor-ultra'])(

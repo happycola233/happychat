@@ -1,3 +1,5 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
@@ -652,5 +654,48 @@ describe('Markdown artifacts', () => {
     const preview = renderToStaticMarkup(<Markdown text={artifact} variant="preview" />)
     expect(preview).toContain('[Artifact：正弦曲线]')
     expect(preview).not.toContain('&lt;div')
+  })
+})
+
+describe('Markdown web citations', () => {
+  const render = (element: ReactElement) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>{element}</QueryClientProvider>,
+    )
+
+  it('merges adjacent citations into one chip and drops the parentheses', () => {
+    const html = render(
+      <Markdown
+        text={
+          '结论。 ([a.com](https://a.com/x)) ([www.b.org](https://www.b.org/y))后文 ([官网](https://c.com))'
+        }
+      />,
+    )
+
+    expect(html).toContain('aria-label="来源：a.com 等 2 个网页"')
+    expect(html).toContain('结论。<a')
+    expect(html).toContain('后文 (<a href="https://c.com"')
+  })
+
+  it('leaves code untouched', () => {
+    const html = render(<Markdown text={'`([a.com](https://a.com))`'} />)
+
+    expect(html).not.toContain('来源：')
+  })
+
+  it('does not trust citation markup written as raw HTML', () => {
+    const html = render(
+      <Markdown text={'<cite data-citation-urls="javascript:alert(1)">伪造</cite>'} />,
+    )
+
+    expect(html).not.toContain('来源：')
+    expect(html).not.toContain('javascript:')
+  })
+
+  it('drops citations from previews', () => {
+    const html = render(<Markdown text={'结论。 ([a.com](https://a.com/x))'} variant="preview" />)
+
+    expect(html).toContain('结论。')
+    expect(html).not.toContain('a.com')
   })
 })

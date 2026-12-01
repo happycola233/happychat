@@ -458,6 +458,17 @@ export interface SearchAction {
   mode?: string
   /** x_thread_fetch：目标帖子 ID。 */
   postId?: string
+  /**
+   * search：本次检索读到的网页。OpenAI 需请求 `web_search_call.action.sources` 才返回，只有 URL；
+   * Anthropic 的检索结果自带标题。回答里没有引用到的网页也在其中。
+   */
+  sources?: SearchSource[]
+}
+
+/** 一次检索读到的网页。 */
+export interface SearchSource {
+  url: string
+  title?: string
 }
 
 /** Responses API assistant message item 的语义阶段。 */

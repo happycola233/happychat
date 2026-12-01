@@ -139,6 +139,7 @@ export function buildResponseBody(o: BuildBodyOptions): Record<string, unknown> 
   const verbosity = userParams?.verbosity ?? defaults.verbosity
   if (verbosity !== undefined) body.text = { verbosity }
   const tools: Record<string, unknown>[] = []
+  const include: string[] = []
 
   // 思考：按当前模型 allowedEfforts 从用户请求、模型默认中选择第一个有效值。
   const effort = effectiveReasoningEffort(model, userParams)
@@ -146,13 +147,15 @@ export function buildResponseBody(o: BuildBodyOptions): Record<string, unknown> 
     body.reasoning = { effort }
   }
   if (model.replayProviderContext && effort && effort !== 'none') {
-    body.include = ['reasoning.encrypted_content']
+    include.push('reasoning.encrypted_content')
   }
 
   // 联网搜索 / X 搜索：是否下发只由开关决定；工具自身的参数（如 xAI 的
   // enable_image_search）由高级 JSON 里的同名条目在 mergeDeep 阶段合并进来。
   if (effectiveWebSearchEnabled(model, userParams)) {
     tools.push({ type: 'web_search' })
+    // 检索读到的全部网页，供回答下方「来源」列出没有被引用的网页；不支持的网关会触发 include 降级重试。
+    include.push('web_search_call.action.sources')
   }
   // X 搜索（xAI x_search）：与联网搜索独立，可同时下发
   if (effectiveXSearchEnabled(model, userParams)) {
@@ -160,6 +163,7 @@ export function buildResponseBody(o: BuildBodyOptions): Record<string, unknown> 
   }
 
   if (tools.length > 0) body.tools = tools
+  if (include.length > 0) body.include = include
 
   // 输出上限包含思考与正文；未配置时沿用上游默认，不因开启思考而暗设或抬高上限。
   const maxOutputTokens = userParams?.max_output_tokens ?? defaults.max_output_tokens

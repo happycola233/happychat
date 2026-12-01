@@ -247,9 +247,13 @@ async function runAnthropicAttempt(
               (effect.type === 'code_execution_error' && implicitSearchExecution)
             ) {
               const currentAction = searchActionById.get(effect.toolUseId) ?? { type: 'search' }
-              const action: SearchAction = effect.errorCode
-                ? { ...currentAction, error: effect.errorCode }
-                : currentAction
+              const action: SearchAction = {
+                ...currentAction,
+                ...(effect.errorCode ? { error: effect.errorCode } : {}),
+                ...(effect.type === 'web_search_result' && effect.sources
+                  ? { sources: effect.sources }
+                  : {}),
+              }
               searchActionById.set(effect.toolUseId, action)
               let searchStep = searchStepById.get(effect.toolUseId)
               if (searchStep) {

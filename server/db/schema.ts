@@ -140,6 +140,19 @@ export const userSettings = sqliteTable('user_settings', {
   updatedAt: updatedAt(),
 })
 
+/**
+ * 引用来源网站的名称与图标缓存（services/site-profiles.ts），按主机名一行。
+ * 图标存在 DATA_DIR/site-icons；抓取失败也记一行，到期前不重复请求。
+ */
+export const siteProfiles = sqliteTable('site_profiles', {
+  host: text('host').primaryKey(),
+  name: text('name'),
+  /** site-icons 目录下的文件名；没有可用图标时为 null。 */
+  iconFile: text('icon_file'),
+  iconMime: text('icon_mime'),
+  fetchedAt: ts('fetched_at').notNull(),
+})
+
 /** 全局应用设置（单例：始终只维护一行）。 */
 /** 最新参考汇率与旧账折算基准；legacyRate 首次取得后永不随刷新变更。 */
 export const exchangeRates = sqliteTable('exchange_rates', {

@@ -11,10 +11,10 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { MouseEvent, ReactElement, ReactNode } from 'react'
+import type { ComponentProps, MouseEvent, ReactElement, ReactNode } from 'react'
 import { clsx } from 'clsx'
 import ReactMarkdown from 'react-markdown'
-import type { Components, Options } from 'react-markdown'
+import type { Components, ExtraProps, Options } from 'react-markdown'
 import type { PluggableList } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import rehypeKatex from 'rehype-katex'
@@ -31,6 +31,8 @@ import { copyToClipboard } from '../lib/clipboard'
 import { toast } from '../store/toast'
 import { MermaidBlock } from './MermaidBlock'
 import { CodeBlockFrame } from './CodeBlock'
+import { CitationChip } from './CitationChip'
+import { rehypeCitations } from './rehypeCitations'
 import { ArtifactBlock } from './ArtifactBlock'
 import { CopyIcon } from './icons'
 import {
@@ -331,6 +333,26 @@ function MarkdownAlertTitle({ type }: { type: MarkdownAlertType }) {
   )
 }
 
+/** rehypeCitations 生成的引用元素换成引用胶囊；其他 `<cite>` 照常渲染。 */
+function citationUrlList(props: object): string | null {
+  const urlList = (props as Record<string, unknown>)['data-citation-urls']
+  return typeof urlList === 'string' && urlList ? urlList : null
+}
+
+function CitationElement({ node: _node, children, ...props }: ComponentProps<'cite'> & ExtraProps) {
+  const urlList = citationUrlList(props)
+  return urlList ? <CitationChip urlList={urlList} /> : <cite {...props}>{children}</cite>
+}
+
+/** 摘要只保留可读文字，引用不占位置。 */
+function PreviewCitationElement({
+  node: _node,
+  children,
+  ...props
+}: ComponentProps<'cite'> & ExtraProps) {
+  return citationUrlList(props) ? null : <cite {...props}>{children}</cite>
+}
+
 const componentsFor = (variant: MarkdownVariant, streaming: boolean): Components => ({
   blockquote: ({ children, node, className, ...props }) => {
     const alert = matchMarkdownAlert(node)
@@ -405,6 +427,7 @@ const componentsFor = (variant: MarkdownVariant, streaming: boolean): Components
     )
   },
   table: ({ children }) => <TableBlock variant={variant}>{children}</TableBlock>,
+  cite: CitationElement,
 })
 
 // 按 variant 预先固化组件映射：保持自定义组件（table/a/pre）的函数标识稳定。
@@ -423,6 +446,7 @@ const COMPONENTS_BY_VARIANT: Record<MarkdownVariant, Record<'static' | 'streamin
 // 摘要只负责阅读：链接/图片转为文字，代码和表格保留结构，不挂载复制按钮、图表或 Artifact。
 const PREVIEW_COMPONENTS: Components = {
   a: ({ children }) => <span>{children}</span>,
+  cite: PreviewCitationElement,
   img: ({ alt }) => <span>{alt ? `[图片：${alt}]` : '[图片]'}</span>,
   pre: ({ children }) =>
     isArtifactLanguage(languageIdFrom(children)) ? (
@@ -524,6 +548,8 @@ function MarkdownImpl({
           rehypeSanitize,
           announcementImages ? ANNOUNCEMENT_SANITIZE_SCHEMA : markdownSanitizeSchema,
         ],
+        // 引用元素在白名单过滤之后生成，正文里的原始 HTML 无法伪造。
+        rehypeCitations,
         [rehypeKatex, { throwOnError: false }],
         rehypeHighlightShared,
       ],

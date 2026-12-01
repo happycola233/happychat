@@ -1,4 +1,10 @@
-import type { SearchAction, SearchActionType, XSearchActionType } from '../types/domain'
+import type {
+  SearchAction,
+  SearchActionType,
+  SearchSource,
+  XSearchActionType,
+} from '../types/domain'
+import { safeHttpUrl } from './url'
 
 /**
  * 检索类 output item 的通用解析，同时覆盖两种上游形状：
@@ -96,6 +102,23 @@ function normalizeQueries(queries: unknown, query: unknown): string[] {
   return list
 }
 
+/**
+ * 检索读到的网页（`include: ["web_search_call.action.sources"]` 时返回）。
+ * 只保留可安全打开的网页地址；`type: "api"` 等非网页来源没有地址，跳过。
+ */
+export function normalizeSources(value: unknown): SearchSource[] {
+  if (!Array.isArray(value)) return []
+  const sources: SearchSource[] = []
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    const url = safeHttpUrl(str(entry.url))
+    if (!url || sources.some((source) => source.url === url)) continue
+    const title = str(entry.title).trim()
+    sources.push(title ? { url, title } : { url })
+  }
+  return sources
+}
+
 /** X 账号统一去掉前导 @，去空白、去重、保序。 */
 function normalizeHandles(...candidates: unknown[]): string[] {
   const list: string[] = []
@@ -147,10 +170,12 @@ function webSearchActionFromRecord(record: Record<string, unknown>): SearchActio
 
   if (type === 'search') {
     // 官方口径：search action「通常但不总是」包含查询词，缺失时保留计数不造数据。
+    const sources = normalizeSources(record.sources)
     return {
       type,
       ...(queries.length ? { queries } : {}),
       ...(error ? { error } : {}),
+      ...(sources.length ? { sources } : {}),
     }
   }
   if (type === 'open_page') return url ? { type, url } : { type }
@@ -224,7 +249,8 @@ function actionDetailScore(action: SearchAction): number {
     (action.excludedHandles?.length ? 1 : 0) +
     (action.fromDate ? 1 : 0) +
     (action.toDate ? 1 : 0) +
-    (action.mode ? 1 : 0)
+    (action.mode ? 1 : 0) +
+    (action.sources?.length ? 1 : 0)
   )
 }
 

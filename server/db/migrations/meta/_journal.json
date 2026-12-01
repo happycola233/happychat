@@ -435,6 +435,13 @@
       "when": 1794483499587,
       "tag": "0061_maintenance_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1796119096834,
+      "tag": "0062_site_profiles",
+      "breakpoints": true
     }
   ]
 }

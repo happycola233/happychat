@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { MessageCostDisplayDTO, MessageDTO } from '@shared/types/api'
 import type { UrlCitation } from '@shared/types/domain'
+import { trimPendingCitation, withCitationLinks } from '@shared/util/citations'
 import { incompleteRunMessage } from '@shared/util/incompleteRun'
 import {
   liveStepsFromPersisted,
@@ -26,7 +27,8 @@ import { attachmentDraftsFromContent } from './attachmentDraft'
 import { MessageEditForm, type MessageEditSubmit } from './MessageEditForm'
 import type { AttachmentInputSupport } from './attachmentInput'
 import { BranchConversationIcon, EditIcon, RetryMessageIcon } from './icons'
-import { safeCitationUrl, SHOW_CITATION_SOURCE_CHIPS } from './citationDisplay'
+import { CitationSourcesContext, citationSourceMap, collectMessageSources } from './citationSources'
+import { MessageSourcesButton } from './MessageSources'
 
 export interface BranchInfo {
   index: number
@@ -82,40 +84,7 @@ function BranchSwitch({ branch }: { branch: BranchInfo }) {
   )
 }
 
-function Citations({ items }: { items: UrlCitation[] }) {
-  const seen = new Set<string>()
-  const unique = items.flatMap((citation) => {
-    const safeUrl = safeCitationUrl(citation.url)
-    if (!safeUrl || seen.has(safeUrl)) return []
-    seen.add(safeUrl)
-    return [{ citation, safeUrl }]
-  })
-  if (!unique.length) return null
-  return (
-    <div className="flex flex-wrap gap-1.5 pt-1">
-      {unique.map(({ citation, safeUrl }, i) => (
-        <a
-          key={safeUrl}
-          href={safeUrl}
-          target="_blank"
-          rel="noreferrer"
-          title={citation.title || safeUrl}
-          className="max-w-[16rem] truncate rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500 transition hover:text-neutral-800 dark:bg-neutral-800 dark:hover:text-neutral-200"
-        >
-          {i + 1}. {citation.title || hostOf(safeUrl)}
-        </a>
-      ))}
-    </div>
-  )
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return url
-  }
-}
+const NO_ANNOTATIONS: readonly UrlCitation[] = []
 
 export function Message({
   message,
@@ -148,6 +117,11 @@ export function Message({
     () => (live ? live.processSteps : liveStepsFromPersisted(message.processSteps)),
     [live, message.processSteps],
   )
+  const annotations: readonly UrlCitation[] = live
+    ? live.annotations
+    : (message.annotations ?? NO_ANNOTATIONS)
+  const sources = useMemo(() => collectMessageSources(annotations, steps), [annotations, steps])
+  const sourceMap = useMemo(() => citationSourceMap(sources), [sources])
 
   if (message.role === 'user') {
     const text = textFromContent(message.content)
@@ -195,7 +169,8 @@ export function Message({
   const liveStreaming = live?.status === 'streaming'
   const streaming = live ? liveStreaming : message.status === 'streaming'
   const text = live ? live.text : textFromContent(message.content)
-  const annotations = live ? live.annotations : (message.annotations ?? [])
+  // 引用统一写成 `([主机名](url))` 后由 Markdown 换成引用胶囊；只影响显示，复制仍用原文。
+  const displayText = withCitationLinks(streaming ? trimPendingCitation(text) : text, annotations)
   const error =
     live?.error ?? (message.status === 'error' ? (message.errorMessage ?? '生成失败') : null)
   const errorDetail = live?.error ? live.errorDetail : message.errorDetail
@@ -241,104 +216,106 @@ export function Message({
     streaming && !text && !showProcessTrack && !hasLiveImage && !steps.length && !live?.retry
 
   return (
-    <div className="group space-y-2" data-testid="assistant-message">
-      {liveStreaming && live?.retry && (
-        <RetryStatus key={`${live.retry.phase}:${live.retry.nextRetryAt}`} retry={live.retry} />
-      )}
-      {showProcessTrack && (
-        <ProcessTrack
-          steps={steps}
-          status={processStatus}
-          startedAt={live?.upstreamStartedAt ?? null}
-          durationMs={reasoningDurationMs}
-          reasoningStarted={reasoningStarted}
-          answerStarted={live?.answerStarted ?? true}
-          autoExpand={defaultExpandReasoning}
-        />
-      )}
-      {error ? (
-        <RunErrorNotice
-          message={error}
-          detail={errorDetail}
-          onOpenContextSettings={onOpenContextSettings}
-        />
-      ) : null}
-      {interruption && <RunInterruptionNotice message={interruption} hasAnswer={hasAnswer} />}
-      {imageLive ? (
-        <>
-          <ProgressiveImageStage
-            live={
-              !live && message.status !== 'streaming'
-                ? {
-                    ...imageLive,
-                    status: message.status === 'complete' ? 'completed' : 'interrupted',
-                  }
-                : imageLive
-            }
-            completedImages={
-              !live ? message.content.filter((part) => part.type === 'image_result') : undefined
-            }
-            onUseImageSource={onUseImageSource}
+    <CitationSourcesContext.Provider value={sourceMap}>
+      <div className="group space-y-2" data-testid="assistant-message">
+        {liveStreaming && live?.retry && (
+          <RetryStatus key={`${live.retry.phase}:${live.retry.nextRetryAt}`} retry={live.retry} />
+        )}
+        {showProcessTrack && (
+          <ProcessTrack
+            steps={steps}
+            status={processStatus}
+            startedAt={live?.upstreamStartedAt ?? null}
+            durationMs={reasoningDurationMs}
+            reasoningStarted={reasoningStarted}
+            answerStarted={live?.answerStarted ?? true}
+            autoExpand={defaultExpandReasoning}
           />
-          {text && <Markdown text={text} animate={streaming} />}
-        </>
-      ) : showPendingIndicator ? (
-        <PendingReplyIndicator />
-      ) : text ? (
-        <Markdown text={text} animate={streaming} />
-      ) : null}
-      {!hasLiveImage && message.content.some((p) => p.type === 'image_result') && (
-        <AttachmentParts
-          content={message.content}
-          onUseImageSource={onUseImageSource}
-          generationDurationMs={message.generationDurationMs}
-        />
-      )}
-      {SHOW_CITATION_SOURCE_CHIPS && annotations.length > 0 && <Citations items={annotations} />}
-      {!liveStreaming && (
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-1.5 text-neutral-400">
-            {branch && branch.total > 1 && <BranchSwitch branch={branch} />}
-            <CopyMessageButton text={text} markdown />
-            {onRegenerate && (
-              <MessageIconButton title="重新生成" disabled={busy} onClick={onRegenerate}>
-                <RetryMessageIcon className="h-[18px] w-[18px]" />
-              </MessageIconButton>
-            )}
-            {onCreateBranch && (
-              <MessageIconButton
-                title="创建新的分支对话"
-                disabled={busy || creatingBranch}
-                ariaBusy={creatingBranch}
-                testId="create-conversation-branch"
-                onClick={onCreateBranch}
-              >
-                <BranchConversationIcon className="h-[18px] w-[18px]" />
-              </MessageIconButton>
-            )}
-            {showModelLabel && modelName && (
-              <span className="ml-1 text-xs text-neutral-400">{modelName}</span>
-            )}
-            {showMessageTime && (
-              <div className="inline-flex shrink-0 items-center gap-1.5">
-                {showModelLabel && modelName && (
-                  <span className="text-xs text-neutral-300 dark:text-neutral-600">·</span>
-                )}
-                <MessageTimeLabel timestamp={message.createdAt} format={messageTimeFormat} />
-              </div>
+        )}
+        {error ? (
+          <RunErrorNotice
+            message={error}
+            detail={errorDetail}
+            onOpenContextSettings={onOpenContextSettings}
+          />
+        ) : null}
+        {interruption && <RunInterruptionNotice message={interruption} hasAnswer={hasAnswer} />}
+        {imageLive ? (
+          <>
+            <ProgressiveImageStage
+              live={
+                !live && message.status !== 'streaming'
+                  ? {
+                      ...imageLive,
+                      status: message.status === 'complete' ? 'completed' : 'interrupted',
+                    }
+                  : imageLive
+              }
+              completedImages={
+                !live ? message.content.filter((part) => part.type === 'image_result') : undefined
+              }
+              onUseImageSource={onUseImageSource}
+            />
+            {text && <Markdown text={displayText} animate={streaming} />}
+          </>
+        ) : showPendingIndicator ? (
+          <PendingReplyIndicator />
+        ) : text ? (
+          <Markdown text={displayText} animate={streaming} />
+        ) : null}
+        {!hasLiveImage && message.content.some((p) => p.type === 'image_result') && (
+          <AttachmentParts
+            content={message.content}
+            onUseImageSource={onUseImageSource}
+            generationDurationMs={message.generationDurationMs}
+          />
+        )}
+        {!liveStreaming && (
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-neutral-400">
+              {branch && branch.total > 1 && <BranchSwitch branch={branch} />}
+              <CopyMessageButton text={text} markdown />
+              {onRegenerate && (
+                <MessageIconButton title="重新生成" disabled={busy} onClick={onRegenerate}>
+                  <RetryMessageIcon className="h-[18px] w-[18px]" />
+                </MessageIconButton>
+              )}
+              {onCreateBranch && (
+                <MessageIconButton
+                  title="创建新的分支对话"
+                  disabled={busy || creatingBranch}
+                  ariaBusy={creatingBranch}
+                  testId="create-conversation-branch"
+                  onClick={onCreateBranch}
+                >
+                  <BranchConversationIcon className="h-[18px] w-[18px]" />
+                </MessageIconButton>
+              )}
+              <MessageSourcesButton sources={sources} />
+              {showModelLabel && modelName && (
+                <span className="ml-1 text-xs text-neutral-400">{modelName}</span>
+              )}
+              {showMessageTime && (
+                <div className="inline-flex shrink-0 items-center gap-1.5">
+                  {showModelLabel && modelName && (
+                    <span className="text-xs text-neutral-300 dark:text-neutral-600">·</span>
+                  )}
+                  <MessageTimeLabel timestamp={message.createdAt} format={messageTimeFormat} />
+                </div>
+              )}
+            </div>
+            {showUsageStats && message.usage && (
+              <MessageUsageStats
+                usage={message.usage}
+                durationMs={message.generationDurationMs}
+                costUsd={message.costUsd}
+                costBreakdown={message.costBreakdown}
+                costDisplay={costDisplay}
+              />
             )}
           </div>
-          {showUsageStats && message.usage && (
-            <MessageUsageStats
-              usage={message.usage}
-              durationMs={message.generationDurationMs}
-              costUsd={message.costUsd}
-              costBreakdown={message.costBreakdown}
-              costDisplay={costDisplay}
-            />
-          )}
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </CitationSourcesContext.Provider>
   )
 }

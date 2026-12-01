@@ -27,6 +27,29 @@ describe('searchActionFromItem / web_search_call', () => {
     })
   })
 
+  it('保留检索读到的网页，跳过没有网址的来源与不安全地址', () => {
+    const action = searchActionFromItem({
+      type: 'web_search_call',
+      id: 'ws_sources',
+      status: 'completed',
+      action: {
+        type: 'search',
+        queries: ['黄仁勋 复职'],
+        sources: [
+          { type: 'url', url: 'https://nvidianews.nvidia.com/news/a' },
+          { type: 'api', name: 'oai-weather' },
+          { type: 'url', url: 'javascript:alert(1)' },
+          { type: 'url', url: 'https://nvidianews.nvidia.com/news/a' },
+        ],
+      },
+    })
+    expect(action).toEqual({
+      type: 'search',
+      queries: ['黄仁勋 复职'],
+      sources: [{ url: 'https://nvidianews.nvidia.com/news/a' }],
+    })
+  })
+
   it('解析 open_page 与 find_in_page 动作', () => {
     expect(
       searchActionFromItem({

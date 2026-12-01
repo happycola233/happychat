@@ -120,7 +120,12 @@ describe('AnthropicStreamAccumulator', () => {
           id: 'srv_1',
           input: { query: 'Anthropic API' },
         },
-        { type: 'web_search_result', index: 2, toolUseId: 'srv_1' },
+        {
+          type: 'web_search_result',
+          index: 2,
+          toolUseId: 'srv_1',
+          sources: [{ url: 'https://example.com/' }],
+        },
         { type: 'text', index: 3, delta: '答案' },
       ]),
     )

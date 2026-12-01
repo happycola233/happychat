@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 import { AlertCircle, ImageOff } from 'lucide-react'
 import { textFromContent } from '@shared/util/contentText'
-import type { ContentPart, UrlCitation } from '@shared/types/domain'
+import type { ContentPart } from '@shared/types/domain'
+import { withCitationLinks } from '@shared/util/citations'
 import type { MessageCostDisplayDTO, MessageDTO } from '@shared/types/api'
 import { getPublicShare, shareAttachmentUrl } from '../api/shares'
 import { ImagePreviewTrigger } from '../chat/ImagePreview'
@@ -12,7 +13,13 @@ import { FileAttachmentCard } from '../chat/FileAttachmentCard'
 import { FileAttachmentIcon } from '../chat/icons'
 import { Markdown } from '../chat/Markdown'
 import { ProcessTrack, type ProcessTrackStatus } from '../chat/ProcessTrack'
-import { safeCitationUrl, SHOW_CITATION_SOURCE_CHIPS } from '../chat/citationDisplay'
+import {
+  CitationSourcesContext,
+  citationSourceMap,
+  collectMessageSources,
+  type MessageSources,
+} from '../chat/citationSources'
+import { MessageSourcesButton } from '../chat/MessageSources'
 import { liveStepsFromPersisted, persistedReasoningStarted } from '../sse/eventReducer'
 import { CopyMessageButton, MessageUsageStats } from '../chat/MessageMeta'
 import { MessageTimeLabel } from '../chat/MessageTimeLabel'
@@ -162,55 +169,20 @@ function SharedAttachmentParts({
   )
 }
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return url
-  }
-}
-
-function Citations({ items }: { items: UrlCitation[] | null }) {
-  if (!items?.length) return null
-  const seen = new Set<string>()
-  const unique = items.flatMap((citation) => {
-    const safeUrl = safeCitationUrl(citation.url)
-    if (!safeUrl || seen.has(safeUrl)) return []
-    seen.add(safeUrl)
-    return [{ citation, safeUrl }]
-  })
-  if (unique.length === 0) return null
-
-  return (
-    <div className="flex flex-wrap gap-1.5 pt-1">
-      {unique.map(({ citation, safeUrl }, i) => (
-        <a
-          key={safeUrl}
-          href={safeUrl}
-          target="_blank"
-          rel="noreferrer"
-          title={citation.title || safeUrl}
-          className="max-w-[16rem] truncate rounded-md bg-neutral-100 px-2 py-0.5 text-xs text-neutral-500 transition hover:text-neutral-800 dark:bg-neutral-800 dark:hover:text-neutral-200"
-        >
-          {i + 1}. {citation.title || hostOf(safeUrl)}
-        </a>
-      ))}
-    </div>
-  )
-}
-
 function SharedMessageMeta({
   m,
   text,
   align,
   showCost,
   costDisplay,
+  sources,
 }: {
   m: MessageDTO
   text: string
   align: 'start' | 'end'
   showCost: boolean
   costDisplay: MessageCostDisplayDTO
+  sources?: MessageSources
 }) {
   const modelLabel = m.role === 'assistant' ? (m.modelLabel ?? null) : null
   return (
@@ -222,6 +194,7 @@ function SharedMessageMeta({
         )}
       >
         <CopyMessageButton text={text} markdown={m.role === 'assistant'} />
+        {sources && <MessageSourcesButton sources={sources} />}
         {modelLabel && <span className="ml-1 text-xs text-neutral-400">{modelLabel}</span>}
         <div className="inline-flex shrink-0 items-center gap-1.5">
           {modelLabel && <span className="text-xs text-neutral-300 dark:text-neutral-600">·</span>}
@@ -280,47 +253,52 @@ export function SharedMessage({
   }
 
   const steps = liveStepsFromPersisted(m.processSteps)
+  const sources = collectMessageSources(m.annotations ?? [], steps)
   const reasoningStarted = persistedReasoningStarted(m)
   // 有思考耗时必然已开始思考；耗时未知时也要保留「已思考若干秒」。
   const showProcessTrack = steps.length > 0 || reasoningStarted
 
   return (
-    <div className="space-y-2">
-      {showProcessTrack && (
-        <ProcessTrack
-          steps={steps}
-          status={processStatus(m, text)}
-          startedAt={null}
-          durationMs={m.reasoningDurationMs}
-          reasoningStarted={reasoningStarted}
-          answerStarted
-          autoExpand={false}
-          stickyTopClassName={SHARE_REASONING_STICKY_TOP_CLASS}
+    <CitationSourcesContext.Provider value={citationSourceMap(sources)}>
+      <div className="space-y-2">
+        {showProcessTrack && (
+          <ProcessTrack
+            steps={steps}
+            status={processStatus(m, text)}
+            startedAt={null}
+            durationMs={m.reasoningDurationMs}
+            reasoningStarted={reasoningStarted}
+            answerStarted
+            autoExpand={false}
+            stickyTopClassName={SHARE_REASONING_STICKY_TOP_CLASS}
+          />
+        )}
+        {m.status === 'error' && m.errorMessage && (
+          <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{m.errorMessage}</span>
+          </div>
+        )}
+        {m.status === 'interrupted' && m.errorMessage && m.errorMessage !== '已停止生成' && (
+          <RunInterruptionNotice
+            message={m.errorMessage}
+            hasAnswer={
+              Boolean(text.trim()) || m.content.some((part) => part.type === 'image_result')
+            }
+          />
+        )}
+        {text && <Markdown text={withCitationLinks(text, m.annotations ?? [])} />}
+        <SharedAttachmentParts content={m.content} token={token} />
+        <SharedMessageMeta
+          m={m}
+          text={text}
+          align="start"
+          showCost={showCost}
+          costDisplay={costDisplay}
+          sources={sources}
         />
-      )}
-      {m.status === 'error' && m.errorMessage && (
-        <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{m.errorMessage}</span>
-        </div>
-      )}
-      {m.status === 'interrupted' && m.errorMessage && m.errorMessage !== '已停止生成' && (
-        <RunInterruptionNotice
-          message={m.errorMessage}
-          hasAnswer={Boolean(text.trim()) || m.content.some((part) => part.type === 'image_result')}
-        />
-      )}
-      {text && <Markdown text={text} />}
-      <SharedAttachmentParts content={m.content} token={token} />
-      {SHOW_CITATION_SOURCE_CHIPS && <Citations items={m.annotations} />}
-      <SharedMessageMeta
-        m={m}
-        text={text}
-        align="start"
-        showCost={showCost}
-        costDisplay={costDisplay}
-      />
-    </div>
+      </div>
+    </CitationSourcesContext.Provider>
   )
 }
 
