@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { BranchConversationIcon, ReasoningEffortIcon } from './icons'
+import { BranchConversationIcon, ReasoningEffortIcon, TerminalIcon } from './icons'
 
 function renderIcon(effort: string) {
   return renderToStaticMarkup(<ReasoningEffortIcon effort={effort} />)
@@ -31,6 +31,18 @@ describe('BranchConversationIcon', () => {
       'M3.33 10h4.682c.733 0 1.1 0 1.446-.083a3 3 0 0 0 .867-.36c.303-.185.562-.444 1.08-.963L15.5 4.5M12 12l3.5 3.5',
     )
     expect(html).not.toContain('&lt;use')
+    expect(html).not.toContain('<use')
+  })
+})
+
+describe('TerminalIcon', () => {
+  it('inlines the exact ChatGPT codex-icon-terminal-light-16 paths', () => {
+    const html = renderToStaticMarkup(<TerminalIcon />)
+
+    expect(html).toContain('viewBox="0 0 16 16"')
+    expect(html).toContain('fill="currentColor"')
+    expect(html).toContain('M11 8.975c.288 0 .525.238.525.525')
+    expect(html).toContain('M11.113 1.813c.375 0 .625 0 .837.025')
     expect(html).not.toContain('<use')
   })
 })

@@ -18,10 +18,8 @@ import type { Components, ExtraProps, Options } from 'react-markdown'
 import type { PluggableList } from 'unified'
 import rehypeRaw from 'rehype-raw'
 import rehypeKatex from 'rehype-katex'
-import rehypeHighlight from 'rehype-highlight'
 import { Check } from 'lucide-react'
 import {
-  ARTIFACT_BLOCK_LANGUAGE,
   artifactLabel,
   artifactTitle,
   isArtifactLanguage,
@@ -31,6 +29,7 @@ import { copyToClipboard } from '../lib/clipboard'
 import { toast } from '../store/toast'
 import { MermaidBlock } from './MermaidBlock'
 import { CodeBlockFrame } from './CodeBlock'
+import { formatCodeLanguageLabel, rehypeHighlightShared } from './codeHighlight'
 import { CitationChip } from './CitationChip'
 import { rehypeCitations } from './rehypeCitations'
 import { ArtifactBlock } from './ArtifactBlock'
@@ -166,33 +165,6 @@ function markdownInstancePrefix(reactId: string): string {
   return `user-content-hc-${safeId || 'md'}-`
 }
 
-const LANGUAGE_LABELS: Record<string, string> = {
-  bash: 'Bash',
-  sh: 'Shell',
-  shell: 'Shell',
-  zsh: 'Zsh',
-  ps1: 'PowerShell',
-  powershell: 'PowerShell',
-  js: 'JavaScript',
-  javascript: 'JavaScript',
-  jsx: 'JSX',
-  ts: 'TypeScript',
-  typescript: 'TypeScript',
-  tsx: 'TSX',
-  py: 'Python',
-  python: 'Python',
-  json: 'JSON',
-  html: 'HTML',
-  css: 'CSS',
-  sql: 'SQL',
-  md: 'Markdown',
-  markdown: 'Markdown',
-  mermaid: 'Mermaid',
-  [ARTIFACT_BLOCK_LANGUAGE]: 'HTML',
-  yml: 'YAML',
-  yaml: 'YAML',
-}
-
 function codeElementFrom(children?: ReactNode): ReactElement<{ className?: string }> | undefined {
   return Children.toArray(children).find((child): child is ReactElement<{ className?: string }> =>
     isValidElement(child),
@@ -206,12 +178,7 @@ function languageIdFrom(children?: ReactNode): string | null {
 }
 
 function languageFrom(children?: ReactNode): string {
-  const raw = languageIdFrom(children)
-  if (!raw) return 'Text'
-  return (
-    LANGUAGE_LABELS[raw] ??
-    (raw.length <= 4 ? raw.toUpperCase() : raw[0]!.toUpperCase() + raw.slice(1))
-  )
+  return formatCodeLanguageLabel(languageIdFrom(children))
 }
 
 function codeTextFrom(children?: ReactNode): string {
@@ -307,7 +274,7 @@ function TableBlock({ children, variant }: { children?: ReactNode; variant: Mark
         variant === 'reasoning' ? 'my-2' : 'my-4',
       )}
     >
-      <div className="hc-table-scroll overflow-x-auto">
+      <div className="hc-table-scroll hc-scrollbar overflow-x-auto">
         <table ref={ref}>{children}</table>
       </div>
       <button
@@ -454,14 +421,6 @@ const PREVIEW_COMPONENTS: Components = {
     ) : (
       <pre>{children}</pre>
     ),
-}
-
-// rehype-highlight 每次挂载都会重新注册全部常用语言（createLowlight），而 react-markdown 每次渲染
-// 都新建处理器：流式时每帧都要白付这笔开销。只在模块加载时初始化一次，之后复用同一个转换函数。
-// artifact 代码块的内容是 HTML，「查看代码」时按 HTML 高亮（svg 本身就是 highlight.js 的 xml 别名）。
-const highlightCodeBlocks = rehypeHighlight({ aliases: { xml: [ARTIFACT_BLOCK_LANGUAGE] } })
-function rehypeHighlightShared() {
-  return highlightCodeBlocks
 }
 
 const ANNOUNCEMENT_SANITIZE_SCHEMA = {

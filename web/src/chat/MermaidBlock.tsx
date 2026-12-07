@@ -112,7 +112,7 @@ export function MermaidBlock({ source, variant, fallback }: MermaidBlockProps) {
           {copied ? <Check className="h-3.5 w-3.5" /> : <CopyIcon className="h-3.5 w-3.5" />}
         </button>
       </div>
-      <div className="hc-mermaid-scroll overflow-x-auto">
+      <div className="hc-mermaid-scroll hc-scrollbar overflow-x-auto">
         {status.state === 'ready' ? (
           <div
             className="hc-mermaid-diagram min-w-fit p-4"

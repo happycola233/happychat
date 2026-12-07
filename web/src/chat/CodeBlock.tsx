@@ -201,7 +201,7 @@ export function CodeBlockFrame({
         className={clsx(
           'overflow-x-auto px-4 pt-3 font-mono',
           view.wrap && 'whitespace-pre-wrap [overflow-wrap:anywhere]',
-          fold !== 'none' && 'hc-code-folded',
+          fold === 'none' ? 'hc-scrollbar' : 'hc-code-folded',
           variant === 'reasoning' ? 'pb-4 text-xs leading-5' : 'pb-5 text-[13px] leading-5',
         )}
       >

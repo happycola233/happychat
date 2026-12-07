@@ -251,19 +251,24 @@ const SearchRow = memo(function SearchRow({
 })
 
 const CodeRow = memo(function CodeRow({ step, animate }: { step: LiveCodeStep; animate: boolean }) {
+  const hasCard = step.execution.code.length > 0
   return (
     <li
       className={clsx(
-        'grid grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2',
+        'grid grid-cols-[14px_minmax(0,1fr)] gap-x-2',
+        !hasCard && 'items-start',
         animate && 'hc-reasoning-step-in',
       )}
       data-testid="code-step"
     >
       <span
-        className="mt-[5px] flex justify-center text-neutral-400 dark:text-neutral-500"
+        className="flex flex-col items-center text-neutral-400 dark:text-neutral-500"
         aria-hidden
       >
-        <CodeStepIcon />
+        <span className="mt-1 flex shrink-0 justify-center">
+          <CodeStepIcon />
+        </span>
+        {hasCard && <span className="mt-2 mb-0.5 w-px flex-1 bg-neutral-300 dark:bg-neutral-600" />}
       </span>
       <div className="min-w-0">
         <CodeStepContent step={step} />
@@ -352,20 +357,22 @@ function completedSegmentsOf(
   reasoned: boolean,
   hasCommentary: boolean,
 ): string[] {
-  const searchPhrases = [
-    ...searchSummaryPhrases(actions),
-    ...(codeCount > 0 ? [`运行 ${codeCount} 段代码`] : []),
-  ]
+  const searchOnlyPhrases = searchSummaryPhrases(actions)
+  const codePhrases = codeCount > 0 ? [`运行了 ${codeCount} 段代码`] : []
+  const toolPhrases = [...searchOnlyPhrases, ...codePhrases]
   if (durationMs !== null && durationMs !== undefined) {
     return [
       durationMs < 1000
         ? '已思考若干秒'
         : `已思考 ${formatThinkingSeconds(Math.floor(durationMs / 1000))}`,
-      ...searchPhrases,
+      ...toolPhrases,
     ]
   }
-  if (reasoned) return ['已思考若干秒', ...searchPhrases]
-  if (searchPhrases.length > 0) return [`已${searchPhrases[0]}`, ...searchPhrases.slice(1)]
+  if (reasoned) return ['已思考若干秒', ...toolPhrases]
+  if (searchOnlyPhrases.length > 0) {
+    return [`已${searchOnlyPhrases[0]}`, ...searchOnlyPhrases.slice(1), ...codePhrases]
+  }
+  if (codePhrases.length > 0) return codePhrases
   return [hasCommentary ? '已完成处理' : '已完成']
 }
 
@@ -733,6 +740,12 @@ export function ProcessTrack({
     !hasReasoningStep &&
     visibleSteps.length > 0 &&
     visibleSteps.every((step) => step.kind === 'search')
+  const pureCode =
+    durationMs == null &&
+    !(reasoningStarted && status !== 'working') &&
+    !hasReasoningStep &&
+    visibleSteps.length > 0 &&
+    visibleSteps.every((step) => step.kind === 'code')
   const xOnly =
     searchActions.length > 0 && searchActions.every((action) => isXSearchActionType(action.type))
   const summaryLabel = completedSegments.join(' · ')
@@ -780,6 +793,15 @@ export function ProcessTrack({
               data-testid="process-track-source-icon"
             >
               {xOnly ? <XLogo className="h-3 w-3" /> : <Globe className="h-3.5 w-3.5" />}
+            </span>
+          )}
+          {pureCode && !thinking && (
+            <span
+              className="flex h-7 shrink-0 items-center"
+              aria-hidden
+              data-testid="process-track-code-icon"
+            >
+              <CodeStepIcon />
             </span>
           )}
           <StatusTicker

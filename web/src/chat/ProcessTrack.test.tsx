@@ -267,7 +267,7 @@ describe('ProcessTrack', () => {
     expect(findInPage).not.toContain('truncate')
   })
 
-  it('代码执行行显示代码、输出与失败原因，并计入完成汇总', () => {
+  it('代码执行行以一体式单元展示高亮代码、折行输出与失败原因，并计入完成汇总', () => {
     const html = renderToStaticMarkup(
       <ProcessTrack
         steps={liveStepsFromPersisted([
@@ -279,6 +279,14 @@ describe('ProcessTrack', () => {
             kind: 'code',
             execution: { language: 'bash', code: 'sleep 999', error: 'execution_time_exceeded' },
           },
+          {
+            kind: 'code',
+            execution: {
+              language: 'unknown_custom_dsl',
+              code: 'run --fast',
+              output: `[{"content":"${'a'.repeat(1200)}"}]`,
+            },
+          },
         ])}
         status="completed"
         startedAt={null}
@@ -288,15 +296,23 @@ describe('ProcessTrack', () => {
       />,
     )
 
-    expect(html.match(/data-testid="code-step"/g)).toHaveLength(2)
+    expect(html.match(/data-testid="code-step"/g)).toHaveLength(3)
+    expect(html.match(/hc-code-exec /g)).toHaveLength(3)
+    // 输出直连在同一执行单元下方，不再额外渲染一个顶栏为 Text 的独立代码块
+    expect(html).not.toContain('>Text<')
+    expect(html).toContain('hljs-built_in')
     expect(html.replace(/<[^>]+>/g, '')).toContain('print(6765)')
     expect(html).toContain('输出')
+    expect(html).toContain('whitespace-pre-wrap')
+    expect(html).toContain('展开完整输出')
     expect(html).toContain('运行失败（execution_time_exceeded）')
-    expect(html).toContain('已运行 2 段代码')
+    expect(html).toContain('运行了 3 段代码')
+    expect(html).not.toContain('已运行了')
+    expect(html).toContain('data-testid="process-track-code-icon"')
   })
 
-  it('代码运行中显示专属状态行，代码未到达时以骨架占位', () => {
-    const html = renderToStaticMarkup(
+  it('代码运行中显示专属状态行，代码未到达时以骨架占位、到达后在单元顶栏提示运行中', () => {
+    const skeletonHtml = renderToStaticMarkup(
       <ProcessTrack
         steps={[{ kind: 'code', id: 'code-1', status: 'running', execution: { code: '' } }]}
         status="working"
@@ -305,9 +321,30 @@ describe('ProcessTrack', () => {
         answerStarted={false}
       />,
     )
+    const executingHtml = renderToStaticMarkup(
+      <ProcessTrack
+        steps={[
+          {
+            kind: 'code',
+            id: 'code-1',
+            status: 'running',
+            execution: {
+              language: 'python',
+              code: 'r = await web_fetch({"url": "https://a.test"})',
+            },
+          },
+        ]}
+        status="working"
+        startedAt={1000}
+        reasoningStarted
+        answerStarted={false}
+      />,
+    )
 
-    expect(html).toContain('正在运行代码')
-    expect(html).toContain('hc-search-skeleton')
+    expect(skeletonHtml).toContain('正在运行代码')
+    expect(skeletonHtml).toContain('hc-search-skeleton')
+    expect(executingHtml).toContain('正在运行 Python')
+    expect(executingHtml).not.toContain('data-testid="process-track-code-icon"')
   })
 
   it('读取失败的网页显示失败说明与原因，并单独汇总', () => {
