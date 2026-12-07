@@ -132,28 +132,12 @@ async function createFixture() {
 }
 
 describe('runAnthropicEngine', () => {
-  it.each([
-    {
-      label: '动态过滤失败展示搜索错误',
-      tools: [{ type: 'web_search_20260318', name: 'web_search' }],
-      searchError: true,
-    },
-    {
-      label: '直接搜索不把执行器错误归入搜索',
-      tools: [{ type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] }],
-      searchError: false,
-    },
-    {
-      label: '显式代码工具错误不误记为搜索失败',
-      tools: [
-        { type: 'web_search_20260318', name: 'web_search' },
-        { type: 'code_execution_20260120', name: 'code_execution' },
-      ],
-      searchError: false,
-    },
-  ])('$label', async ({ tools, searchError }) => {
+  it('代码执行的业务错误记在代码步骤上，不误记为搜索失败', async () => {
     const fixture = await createFixture()
-    fixture.body.tools = tools
+    fixture.body.tools = [
+      { type: 'web_search_20260318', name: 'web_search' },
+      { type: 'code_execution_20260521', name: 'code_execution' },
+    ]
     vi.stubGlobal(
       'fetch',
       vi.fn<typeof fetch>().mockResolvedValue(
@@ -166,7 +150,7 @@ describe('runAnthropicEngine', () => {
               type: 'server_tool_use',
               id: 'srv_execution',
               name: 'code_execution',
-              input: { code: 'private-filter-code' },
+              input: { code: 'filter-code' },
             },
           },
           { type: 'content_block_stop', index: 0 },
@@ -206,28 +190,28 @@ describe('runAnthropicEngine', () => {
       .where(eq(schema.messages.id, fixture.assistantMessage.id))
       .get()!
     expect(saved.status).toBe('complete')
-    expect(saved.processSteps).toEqual(
-      searchError
-        ? [{ kind: 'search', action: { type: 'search', error: 'too_many_requests' } }]
-        : [],
-    )
+    const execution = {
+      language: 'python',
+      code: 'filter-code',
+      failed: true,
+      error: 'too_many_requests',
+    }
+    expect(saved.processSteps).toEqual([{ kind: 'code', execution }])
     const events = dbClient.db
       .select()
       .from(schema.runEvents)
       .where(eq(schema.runEvents.runId, fixture.run.id))
       .all()
-    const searchEvents = events.filter((event) => event.type === 'response.output_item.done')
-    expect(searchEvents).toHaveLength(searchError ? 1 : 0)
-    if (searchError) {
-      expect(searchEvents[0]!.data).toMatchObject({
+    const doneEvents = events.filter((event) => event.type === 'response.output_item.done')
+    expect(doneEvents.map((event) => event.data)).toEqual([
+      {
         output_index: 0,
-        item: { id: 'srv_execution', action: { error: 'too_many_requests' } },
-      })
-    }
-    expect(JSON.stringify(events)).not.toContain('private-filter-code')
+        item: { type: 'code_execution_call', id: 'srv_execution', status: 'completed', execution },
+      },
+    ])
   })
 
-  it('动态搜索保留 caller/代码执行块，pause_turn 复用容器，浏览器只收到搜索与正文', async () => {
+  it('动态搜索保留 caller/代码执行块，pause_turn 复用容器，浏览器收到代码、搜索与正文但不含密文', async () => {
     const fixture = await createFixture()
     const caller = { type: 'code_execution_20260120', tool_id: 'srv_code' }
     const initialBlocks = [
@@ -235,7 +219,7 @@ describe('runAnthropicEngine', () => {
         type: 'server_tool_use',
         id: 'srv_code',
         name: 'code_execution',
-        input: { code: 'private-filter-code' },
+        input: { code: 'filter-code' },
       },
       {
         type: 'server_tool_use',
@@ -263,7 +247,7 @@ describe('runAnthropicEngine', () => {
       tool_use_id: 'srv_code',
       content: {
         type: 'code_execution_result',
-        stdout: 'private-filter-output',
+        stdout: 'filter-output',
         stderr: '',
         return_code: 0,
         content: [],
@@ -357,10 +341,22 @@ describe('runAnthropicEngine', () => {
     expect(
       events.filter((event) => event.type === 'response.web_search_call.completed'),
     ).toHaveLength(1)
+    expect(saved.processSteps).toEqual([
+      {
+        kind: 'code',
+        execution: { language: 'python', code: 'filter-code', output: 'filter-output' },
+      },
+      {
+        kind: 'search',
+        action: {
+          type: 'search',
+          queries: ['synthetic query'],
+          sources: [{ url: 'https://example.com/', title: 'Example' }],
+        },
+      },
+    ])
     const publicData = JSON.stringify(events)
     for (const privateValue of [
-      'private-filter-code',
-      'private-filter-output',
       'opaque-dynamic-search',
       'opaque-dynamic-citation',
       'container_dynamic',

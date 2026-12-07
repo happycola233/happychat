@@ -18,6 +18,18 @@ export function joinAnthropicUrl(base: string, versionedPath: `/v1/${string}`): 
   return joinBaseUrl(normalizedBase, path)
 }
 
+/**
+ * Gemini 的 Base URL 可以是官方根地址（`https://generativelanguage.googleapis.com`）、
+ * 网关前缀（如 `https://host/gemini`），也可以已含版本段（`/v1beta`、`/v1`）；
+ * 未带版本段时补 Interactions API 当前的 `/v1beta`。
+ */
+export function joinGeminiUrl(base: string, path: `/${string}`): string {
+  const normalizedBase = base.replace(/\/+$/, '')
+  return /\/v\d+(?:alpha|beta)?\d*$/i.test(normalizedBase)
+    ? joinBaseUrl(normalizedBase, path)
+    : joinBaseUrl(normalizedBase, `/v1beta${path}`)
+}
+
 /** 将不可信上游 URL 收敛为可安全点击的绝对网页地址。 */
 export function safeHttpUrl(url: string): string | null {
   try {

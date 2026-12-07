@@ -1,5 +1,6 @@
 import type { MessageDTO } from '@shared/types/api'
 import type {
+  CodeExecution,
   ImageGenerationDetails,
   MessageErrorDetail,
   ProcessStep,
@@ -72,11 +73,17 @@ export type LiveProcessStep =
       /** 流式细节未到达时可能只有 type，完全无法识别时为 null。 */
       action: SearchAction | null
     }
+  /** 一次服务端代码执行；代码可能晚于调用出现，结果到达前为 running。 */
+  | { kind: 'code'; id: string; status: 'running' | 'completed'; execution: CodeExecution }
 
 export type LiveSearchStep = Extract<LiveProcessStep, { kind: 'search' }>
+export type LiveCodeStep = Extract<LiveProcessStep, { kind: 'code' }>
 
 export const hasActiveSearch = (steps: readonly LiveProcessStep[]): boolean =>
   steps.some((step) => step.kind === 'search' && step.status !== 'completed')
+
+export const hasActiveCode = (steps: readonly LiveProcessStep[]): boolean =>
+  steps.some((step) => step.kind === 'code' && step.status !== 'completed')
 
 /** 持久化消息与分享快照没有流式状态，统一适配成已完成的过程轨。 */
 export function liveStepsFromPersisted(steps: ProcessStep[] | null | undefined): LiveProcessStep[] {
@@ -86,6 +93,14 @@ export function liveStepsFromPersisted(steps: ProcessStep[] | null | undefined):
     }
     if (step.kind === 'commentary') {
       return { kind: 'commentary', id: `saved-commentary-${index}`, text: step.text }
+    }
+    if (step.kind === 'code') {
+      return {
+        kind: 'code',
+        id: `saved-code-${index}`,
+        status: 'completed',
+        execution: step.execution,
+      }
     }
     return {
       kind: 'search',
@@ -249,6 +264,35 @@ function reduceSearchItemEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
   })
 }
 
+function isCodeExecutionShape(value: unknown): value is CodeExecution {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { code?: unknown }).code === 'string'
+  )
+}
+
+/** 代码执行以 Responses 形状的 code_execution_call output item 下发，done 即完成。 */
+function reduceCodeItemEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
+  const item = ev.data.item as Record<string, unknown> | undefined
+  if (item?.type !== 'code_execution_call' || !isCodeExecutionShape(item.execution)) return s
+  const id = str(item.id)
+  const completed = ev.type === 'response.output_item.done' || item.status === 'completed'
+  const index = s.processSteps.findIndex((step) => step.kind === 'code' && step.id === id)
+  const existing = index >= 0 ? (s.processSteps[index] as LiveCodeStep) : null
+  const next: LiveCodeStep = {
+    kind: 'code',
+    id: id || `code-${s.processSteps.length}`,
+    // completed 不允许回退（防御事件乱序与续传重放）。
+    status: completed || existing?.status === 'completed' ? 'completed' : 'running',
+    execution: item.execution,
+  }
+  const processSteps = s.processSteps.slice()
+  if (existing) processSteps[index] = next
+  else processSteps.push(next)
+  return { ...s, processSteps }
+}
+
 /**
  * x_search 的参数走独立的 custom_tool_call_input 事件，比 output_item.done 早到；
  * 动作类型已由 output_item.added 建立，这里只负责把查询词等细节补上。
@@ -275,7 +319,7 @@ function settleProcessSteps(steps: LiveProcessStep[]): LiveProcessStep[] {
   const settled = steps
     .filter((step) => step.kind !== 'search' || step.action !== null)
     .map((step) =>
-      step.kind !== 'search' || step.status === 'completed'
+      (step.kind !== 'search' && step.kind !== 'code') || step.status === 'completed'
         ? step
         : { ...step, status: 'completed' as const },
     )
@@ -291,8 +335,9 @@ function isSearchActionShape(value: unknown): value is SearchAction {
 
 function isProcessStepShape(value: unknown): value is ProcessStep {
   if (typeof value !== 'object' || value === null) return false
-  const step = value as { kind?: unknown; text?: unknown; action?: unknown }
+  const step = value as { kind?: unknown; text?: unknown; action?: unknown; execution?: unknown }
   if (step.kind === 'reasoning' || step.kind === 'commentary') return typeof step.text === 'string'
+  if (step.kind === 'code') return isCodeExecutionShape(step.execution)
   return step.kind === 'search' && isSearchActionShape(step.action)
 }
 
@@ -303,6 +348,7 @@ function finalProcessSteps(steps: LiveProcessStep[], finalSteps: unknown): LiveP
   const persisted = finalSteps.filter(isProcessStepShape)
   const comparable = settled.map((step): ProcessStep | null => {
     if (step.kind === 'search') return step.action ? { kind: 'search', action: step.action } : null
+    if (step.kind === 'code') return { kind: 'code', execution: step.execution }
     return { kind: step.kind, text: step.text }
   })
   const unchanged =
@@ -586,10 +632,10 @@ export function reduceEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
     // xAI 旧实现的 item 首次出现即 completed，x_search 的 custom_tool_call 也在这里建行。
     case 'response.output_item.added': {
       const withCommentary = addCommentaryStep(s, ev)
-      return reduceSearchItemEvent(withCommentary, ev)
+      return reduceCodeItemEvent(reduceSearchItemEvent(withCommentary, ev), ev)
     }
     case 'response.output_item.done':
-      return reduceSearchItemEvent(s, ev)
+      return reduceCodeItemEvent(reduceSearchItemEvent(s, ev), ev)
     // x_search 没有专用 lifecycle 事件，参数由 custom_tool_call_input 单独下发。
     case 'response.custom_tool_call_input.done':
       return reduceXSearchInputEvent(s, ev)

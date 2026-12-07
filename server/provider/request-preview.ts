@@ -2,10 +2,11 @@ import type { RequestPreviewInput } from '@shared/schemas/request-preview'
 import type { RequestPreviewDTO } from '@shared/types/request-preview'
 import type { ImageOptions, ProviderProtocol } from '@shared/types/domain'
 import { PROMPT_VARIABLES, renderPromptTemplate } from '@shared/util/promptTemplate'
-import { joinAnthropicUrl, joinBaseUrl } from '@shared/util/url'
+import { joinAnthropicUrl, joinBaseUrl, joinGeminiUrl } from '@shared/util/url'
 import { appendAppProtocols } from '../runs/appProtocols'
 import { buildAnthropicBody, buildAnthropicMessages } from './anthropic'
 import { buildChatBody, buildChatMessages } from './chat'
+import { buildGeminiBody, buildGeminiInput } from './gemini'
 import { buildInput, type PathMessage, type ResolvedAttachment } from './context'
 import {
   buildImageBody,
@@ -92,7 +93,7 @@ export function buildRequestPreview(
   messages.push(current)
   const shared = { model, userParams: input.userParams, stream: true }
   const promptCacheKey = 'happychat:conversation:⟪会话 ID⟫'
-  let path: string
+  let path: `/${string}`
   let body: Record<string, unknown>
   if (model.kind === 'image') {
     path = input.includeImage ? '/images/edits' : '/images/generations'
@@ -106,6 +107,13 @@ export function buildRequestPreview(
       ...shared,
       instructions,
       messages: buildAnthropicMessages(messages, attachments),
+    })
+  } else if (model.kind === 'gemini') {
+    path = '/interactions'
+    body = buildGeminiBody({
+      ...shared,
+      instructions,
+      input: buildGeminiInput(messages, attachments),
     })
   } else if (model.kind === 'chat') {
     path = '/chat/completions'
@@ -168,7 +176,7 @@ export function buildRequestPreview(
         name,
         source: '高级 JSON',
         description:
-          name === 'thinking' || name === 'include'
+          name === 'thinking' || name === 'include' || name === 'generation_config'
             ? '按能力、思考开关与协议规则合并后得到此值。'
             : '高级 JSON 优先于用户参数与模型默认。',
       }
@@ -178,7 +186,7 @@ export function buildRequestPreview(
         source: '动态上下文',
         description: '实际发送时填入当前会话选中的消息、附件或会话标识。',
       }
-    if (name === 'instructions' || name === 'system')
+    if (name === 'instructions' || name === 'system' || name === 'system_instruction')
       return {
         name,
         source: '系统提示词 · 运行环境',
@@ -251,21 +259,27 @@ export function buildRequestPreview(
   if (
     model.replayProviderContext &&
     input.includeHistory &&
-    ['responses', 'anthropic'].includes(model.kind)
+    ['responses', 'anthropic', 'gemini'].includes(model.kind)
   )
     notes.push(
-      '已开启私有上下文回传：符合提供商、地址与模型匹配条件的加密推理或原始 assistant blocks 会随历史一起发送，预览不含这些私有内容。',
+      '已开启私有上下文回传：符合提供商、地址与模型匹配条件的加密推理、原始 assistant blocks 或模型 steps 会随历史一起发送，预览不含这些私有内容。',
     )
   if (model.kind === 'anthropic')
     notes.push(
       'Anthropic 的 thinking、采样参数与联网工具会按该型号和开关调整；这里展示调整后的结果。',
+    )
+  if (model.kind === 'gemini')
+    notes.push(
+      'Gemini 的思考档位映射为 generation_config.thinking_level；Google 搜索与网址读取随联网开关下发，代码执行始终可用。',
     )
   return {
     method: 'POST',
     url:
       model.kind === 'anthropic'
         ? joinAnthropicUrl(provider.baseUrl, '/v1/messages')
-        : joinBaseUrl(provider.baseUrl, path),
+        : model.kind === 'gemini'
+          ? joinGeminiUrl(provider.baseUrl, path)
+          : joinBaseUrl(provider.baseUrl, path),
     headers: buildProviderHeaders(provider.protocol, provider.apiKey, provider.extraHeaders, true),
     body,
     parameters,

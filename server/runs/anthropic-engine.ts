@@ -1,4 +1,4 @@
-import type { MessageUsage, ProcessStep, SearchAction, UrlCitation } from '@shared/types/domain'
+import type { MessageUsage, ProcessStep, UrlCitation } from '@shared/types/domain'
 import { RUN_EVENT_TYPE } from '@shared/types/events'
 import {
   anthropicCitation,
@@ -12,7 +12,6 @@ import { AnthropicStreamAccumulator } from '../provider/anthropic-stream'
 import { classifyAnthropicTerminal } from '../provider/anthropic-terminal'
 import { providerClientFromRow } from '../provider/client'
 import { UpstreamError } from '../provider/errors'
-import { isPlainObject } from '../provider/params'
 import type { AnthropicReplayContextV1 } from '../provider/reasoning-replay'
 import {
   collectProviderOpaqueStrings,
@@ -21,6 +20,7 @@ import {
 import type { AttemptResult } from './finalize'
 import type { EngineContext, RunExecution } from './types'
 import { executeRun, type RunAttemptRuntime } from './execute-run'
+import { ToolStepTracker } from './tool-steps'
 
 const MAX_PAUSE_TURN_CONTINUATIONS = 8
 
@@ -31,21 +31,6 @@ const EMPTY_USAGE: MessageUsage = {
   outputTokens: 0,
   reasoningTokens: 0,
   totalTokens: 0,
-}
-
-function hasImplicitSearchExecution(body: Record<string, unknown>): boolean {
-  if (!Array.isArray(body.tools)) return false
-  const tools = body.tools.filter(isPlainObject)
-  // 只有搜索自动配备的执行器失败才归入搜索状态，显式配置的代码工具可能有其他用途。
-  return (
-    !tools.some((tool) => tool.name === 'code_execution') &&
-    tools.some(
-      (tool) =>
-        (tool.type === 'web_search_20260209' || tool.type === 'web_search_20260318') &&
-        (!Array.isArray(tool.allowed_callers) ||
-          tool.allowed_callers.includes('code_execution_20260120')),
-    )
-  )
 }
 
 function continuationMessages(body: Record<string, unknown>): AnthropicMessage[] {
@@ -123,10 +108,7 @@ async function runAnthropicAttempt(
    */
   let pendingAnswer: { itemId: string; processStepIndex: number } | null = null
   const rawContent: AnthropicContentBlock[] = []
-  const searchActionById = new Map<string, SearchAction>()
-  const searchStepById = new Map<string, Extract<ProcessStep, { kind: 'search' }>>()
-  const searchOutputIndexById = new Map<string, number>()
-  const implicitSearchExecution = hasImplicitSearchExecution(ctx.body)
+  const toolSteps = new ToolStepTracker(processSteps, persistEmit)
 
   try {
     const client = providerClientFromRow(ctx.provider, upstreamResponseTiming)
@@ -204,80 +186,14 @@ async function runAnthropicAttempt(
                 effect.citation,
                 text.length - effect.textLength,
                 text.length,
+                (title) => toolSteps.fetchedPageUrl(title),
               )
               if (citation) {
                 annotations.push(citation)
                 persistEmit('response.output_text.annotation.added', { annotation: citation })
               }
-            } else if (effect.type === 'web_search_start') {
-              const outputIndex = searchOutputIndexById.size
-              searchOutputIndexById.set(effect.id, outputIndex)
-              const searchStep: Extract<ProcessStep, { kind: 'search' }> = {
-                kind: 'search',
-                action: { type: 'search' },
-              }
-              searchStepById.set(effect.id, searchStep)
-              processSteps.push(searchStep)
-              persistEmit('response.output_item.added', {
-                output_index: outputIndex,
-                item: { type: 'web_search_call', id: effect.id, status: 'in_progress' },
-              })
-              persistEmit('response.web_search_call.in_progress', { item_id: effect.id })
-              persistEmit('response.web_search_call.searching', { item_id: effect.id })
-            } else if (effect.type === 'web_search_input') {
-              const query = typeof effect.input.query === 'string' ? effect.input.query : undefined
-              const action: SearchAction = {
-                type: 'search',
-                ...(query ? { queries: [query] } : {}),
-              }
-              searchActionById.set(effect.id, action)
-              const searchStep = searchStepById.get(effect.id)
-              if (searchStep) searchStep.action = action
-              persistEmit('response.output_item.added', {
-                output_index: searchOutputIndexById.get(effect.id) ?? 0,
-                item: {
-                  type: 'web_search_call',
-                  id: effect.id,
-                  status: 'in_progress',
-                  action,
-                },
-              })
-            } else if (
-              effect.type === 'web_search_result' ||
-              (effect.type === 'code_execution_error' && implicitSearchExecution)
-            ) {
-              const currentAction = searchActionById.get(effect.toolUseId) ?? { type: 'search' }
-              const action: SearchAction = {
-                ...currentAction,
-                ...(effect.errorCode ? { error: effect.errorCode } : {}),
-                ...(effect.type === 'web_search_result' && effect.sources
-                  ? { sources: effect.sources }
-                  : {}),
-              }
-              searchActionById.set(effect.toolUseId, action)
-              let searchStep = searchStepById.get(effect.toolUseId)
-              if (searchStep) {
-                searchStep.action = action
-              } else {
-                // 动态过滤可能在发起实际搜索前失败，此时没有 web_search_start 事件。
-                searchStep = { kind: 'search', action }
-                searchStepById.set(effect.toolUseId, searchStep)
-                processSteps.push(searchStep)
-                searchOutputIndexById.set(effect.toolUseId, searchOutputIndexById.size)
-              }
-              persistEmit('response.output_item.done', {
-                output_index: searchOutputIndexById.get(effect.toolUseId)!,
-                item: {
-                  type: 'web_search_call',
-                  id: effect.toolUseId,
-                  status: 'completed',
-                  action,
-                },
-              })
-              persistEmit('response.web_search_call.completed', {
-                item_id: effect.toolUseId,
-                ...(effect.errorCode ? { error: effect.errorCode } : {}),
-              })
+            } else {
+              toolSteps.apply(effect)
             }
           }
           if (event.type === 'message_stop') break

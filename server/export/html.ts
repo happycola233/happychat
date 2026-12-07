@@ -21,6 +21,7 @@ import { ARTIFACT_ASSETS } from '@shared/util/artifactLibraries'
 import { readArtifactAsset } from '../services/artifact-assets'
 import {
   attachmentDisplayName,
+  codeExecutionMarkdown,
   attachmentRefsOf,
   dedupeCitations,
   exportProcessSteps,
@@ -226,7 +227,12 @@ function messageHtml(
           if (step.kind === 'search') {
             return `<div class="process-search">🔎 ${esc(searchLineOf(step.action))}</div>`
           }
-          const text = step.kind === 'commentary' ? `💬 ${step.text}` : step.text
+          const text =
+            step.kind === 'commentary'
+              ? `💬 ${step.text}`
+              : step.kind === 'code'
+                ? codeExecutionMarkdown(step.execution)
+                : step.text
           return `<div class="md process-${step.kind}">${renderMarkdown(text)}</div>`
         })
         .join('')

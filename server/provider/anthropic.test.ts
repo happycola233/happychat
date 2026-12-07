@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAnthropicDefaultHardParams } from '@shared/util/anthropic'
 import {
+  anthropicCitation,
   buildAnthropicBody,
   buildAnthropicMessages,
   mapAnthropicUsage,
@@ -378,6 +379,79 @@ describe('buildAnthropicBody', () => {
     expect(body.tools).toEqual([
       { name: 'custom_tool', description: 'custom', input_schema: { type: 'object' } },
     ])
+  })
+})
+
+describe('Anthropic 程序化工具调用', () => {
+  const programmaticTools = [
+    {
+      type: 'web_search_20260318',
+      name: 'web_search',
+      allowed_callers: ['code_execution_20260521'],
+    },
+    {
+      type: 'web_fetch_20260318',
+      name: 'web_fetch',
+      allowed_callers: ['code_execution_20260521'],
+      citations: { enabled: true },
+    },
+    { type: 'code_execution_20260521', name: 'code_execution' },
+  ]
+
+  it('Haiku 5.5 的 adaptive summarized 思考与三种服务端工具原样下发，联网关闭时只保留代码执行', () => {
+    const haiku = model({
+      modelId: 'claude-haiku-5-5',
+      hardParams: {
+        thinking: { type: 'adaptive', display: 'summarized' },
+        tools: programmaticTools,
+      },
+      allowedEfforts: ['none', 'low', 'medium', 'high'],
+      defaultEffort: 'medium',
+    })
+    const enabled = buildAnthropicBody({
+      model: haiku,
+      messages: [],
+      instructions: null,
+      userParams: { web_search: true },
+      stream: true,
+    })
+    expect(enabled.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(enabled.output_config).toEqual({ effort: 'medium' })
+    expect(enabled.tools).toEqual(programmaticTools)
+
+    const disabled = buildAnthropicBody({
+      model: haiku,
+      messages: [],
+      instructions: null,
+      userParams: { web_search: false, reasoning_effort: 'none' },
+      stream: true,
+    })
+    expect(disabled.thinking).toEqual({ type: 'disabled' })
+    expect(disabled.tools).toEqual([{ type: 'code_execution_20260521', name: 'code_execution' }])
+  })
+
+  it('网页抓取的文档引用按读取过的页面标题还原网址', () => {
+    const pages = new Map([['Example A', 'https://example.com/a']])
+    const citation = {
+      type: 'char_location',
+      document_index: 0,
+      document_title: 'Example A',
+      cited_text: 'text',
+      start_char_index: 0,
+      end_char_index: 4,
+    }
+    expect(anthropicCitation(citation, 2, 6, (title) => pages.get(title))).toEqual({
+      type: 'url_citation',
+      url: 'https://example.com/a',
+      title: 'Example A',
+      start_index: 2,
+      end_index: 6,
+    })
+    expect(
+      anthropicCitation({ ...citation, document_title: 'Unknown' }, 0, 1, (title) =>
+        pages.get(title),
+      ),
+    ).toBeNull()
   })
 })
 

@@ -3,7 +3,7 @@ import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Copy, GripVertical, SlidersHorizontal, Trash2 } from 'lucide-react'
 import type { AdminModelDTO, ModelRouteHealthDTO } from '@shared/types/api'
-import type { ModelCapabilities } from '@shared/types/domain'
+import type { ModelCapabilities, ModelKind } from '@shared/types/domain'
 import { normalizeModelPricing } from '@shared/util/cost'
 import { ModelIconMark, DEFAULT_MODEL_ICON_TONE_CLASS } from '../../components/ModelIcon'
 import { ModelTagList } from '../../components/ModelTags'
@@ -24,10 +24,11 @@ const CAPABILITY_LABELS: { key: keyof ModelCapabilities; label: string }[] = [
   { key: 'artifacts', label: 'Artifacts' },
   { key: 'image_generation', label: '生图' },
 ]
-const PROTOCOL_LABEL = {
+const PROTOCOL_LABEL: Record<ModelKind, string> = {
   responses: 'Responses',
   chat: 'Chat Completions',
   anthropic: 'Messages',
+  gemini: 'Interactions',
   image: 'Images',
 }
 export function ModelListHeader() {

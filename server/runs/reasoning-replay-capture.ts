@@ -1,4 +1,4 @@
-import type { ModelParams } from '@shared/types/domain'
+import type { ModelKind, ModelParams } from '@shared/types/domain'
 import { effectiveReasoningEffort, type ReasoningModelConfig } from '@shared/util/reasoning'
 import type { ReasoningReplayContextV1 } from '../provider/reasoning-replay'
 import type { UpstreamResponse } from '../provider/upstream-types'
@@ -6,7 +6,7 @@ import type { UpstreamResponse } from '../provider/upstream-types'
 const MAX_REASONING_REPLAY_ITEMS_BYTES = 256 * 1024
 
 interface CaptureModel extends ReasoningModelConfig {
-  kind: 'responses' | 'chat' | 'anthropic' | 'image'
+  kind: ModelKind
   modelId: string
   replayProviderContext: boolean
 }

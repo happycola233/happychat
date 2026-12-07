@@ -14,7 +14,14 @@ import { ChevronDown, Globe } from 'lucide-react'
 import type { SearchAction } from '@shared/types/domain'
 import { isXSearchActionType } from '@shared/util/searchActivity'
 import { XLogo } from '../components/XLogo'
-import { hasActiveSearch, type LiveProcessStep, type LiveSearchStep } from '../sse/eventReducer'
+import {
+  hasActiveCode,
+  hasActiveSearch,
+  type LiveCodeStep,
+  type LiveProcessStep,
+  type LiveSearchStep,
+} from '../sse/eventReducer'
+import { CodeStepContent, CodeStepIcon } from './CodeStep'
 import { Markdown } from './Markdown'
 import {
   activeSearchLabelOf,
@@ -243,10 +250,33 @@ const SearchRow = memo(function SearchRow({
   )
 })
 
+const CodeRow = memo(function CodeRow({ step, animate }: { step: LiveCodeStep; animate: boolean }) {
+  return (
+    <li
+      className={clsx(
+        'grid grid-cols-[14px_minmax(0,1fr)] items-start gap-x-2',
+        animate && 'hc-reasoning-step-in',
+      )}
+      data-testid="code-step"
+    >
+      <span
+        className="mt-[5px] flex justify-center text-neutral-400 dark:text-neutral-500"
+        aria-hidden
+      >
+        <CodeStepIcon />
+      </span>
+      <div className="min-w-0">
+        <CodeStepContent step={step} />
+      </div>
+    </li>
+  )
+})
+
 type ProcessRow =
   | { kind: 'reasoning'; key: string; title: string | null; body: string }
   | { kind: 'commentary'; key: string; step: Extract<LiveProcessStep, { kind: 'commentary' }> }
   | { kind: 'search'; key: string; step: LiveSearchStep }
+  | { kind: 'code'; key: string; step: LiveCodeStep }
 
 /** 推理步骤按小标题拆成多行；其余步骤一步一行。 */
 function processRowsOf(steps: LiveProcessStep[]): ProcessRow[] {
@@ -261,11 +291,9 @@ function processRowsOf(steps: LiveProcessStep[]): ProcessRow[] {
         }),
       )
     }
-    return [
-      step.kind === 'commentary'
-        ? { kind: 'commentary', key: step.id, step }
-        : { kind: 'search', key: step.id, step },
-    ]
+    if (step.kind === 'commentary') return [{ kind: 'commentary', key: step.id, step }]
+    if (step.kind === 'code') return [{ kind: 'code', key: step.id, step }]
+    return [{ kind: 'search', key: step.id, step }]
   })
 }
 
@@ -278,9 +306,13 @@ function latestSectionTitleOf(rows: ProcessRow[]): string | null {
   return null
 }
 
-/** 过程文字总量（检索按固定权重计入），驱动点阵图标的活跃度。 */
+/** 过程文字总量（检索与代码执行按固定权重计入），驱动点阵图标的活跃度。 */
 function processActivityOf(steps: LiveProcessStep[]): number {
-  return steps.reduce((total, step) => total + (step.kind === 'search' ? 40 : step.text.length), 0)
+  return steps.reduce(
+    (total, step) =>
+      total + (step.kind === 'search' || step.kind === 'code' ? 40 : step.text.length),
+    0,
+  )
 }
 
 /** 思考秒数：不足一分钟「42s」，否则「1m 05s」，与消息耗时明细的写法一致。 */
@@ -316,10 +348,14 @@ function SummaryFooter({ label }: { label: string }) {
 function completedSegmentsOf(
   durationMs: number | null | undefined,
   actions: SearchAction[],
+  codeCount: number,
   reasoned: boolean,
   hasCommentary: boolean,
 ): string[] {
-  const searchPhrases = searchSummaryPhrases(actions)
+  const searchPhrases = [
+    ...searchSummaryPhrases(actions),
+    ...(codeCount > 0 ? [`运行 ${codeCount} 段代码`] : []),
+  ]
   if (durationMs !== null && durationMs !== undefined) {
     return [
       durationMs < 1000
@@ -518,7 +554,10 @@ export function ProcessTrack({
   const [animateFirstLabel] = useState(status === 'working')
 
   const visibleSteps = useMemo(
-    () => steps.filter((step) => step.kind === 'search' || step.text.trim().length > 0),
+    () =>
+      steps.filter(
+        (step) => step.kind === 'search' || step.kind === 'code' || step.text.trim().length > 0,
+      ),
     [steps],
   )
   // 已入库消息的 steps 引用稳定，整页重渲染时不必重新规范化并拆分全部历史推理文本。
@@ -530,7 +569,9 @@ export function ProcessTrack({
   const hasReasoningStep = steps.some((step) => step.kind === 'reasoning')
   const hasReasoning = visibleSteps.some((step) => step.kind === 'reasoning')
   const hasCommentary = visibleSteps.some((step) => step.kind === 'commentary')
+  const codeSteps = visibleSteps.filter((step): step is LiveCodeStep => step.kind === 'code')
   const activeSearch = hasActiveSearch(searchSteps)
+  const activeCode = hasActiveCode(codeSteps)
   const thinking = status === 'working' && reasoningStarted
   const currentTitle = thinking ? latestSectionTitleOf(rows) : null
   const hasSectionTitles = rows.some((row) => row.kind === 'reasoning' && row.title !== null)
@@ -648,10 +689,18 @@ export function ProcessTrack({
   const completedSegments = completedSegmentsOf(
     durationMs,
     searchActions,
+    codeSteps.length,
     hasReasoning || reasoningStarted,
     hasCommentary,
   )
-  const searchLabel = status === 'working' && activeSearch ? activeSearchLabelOf(searchSteps) : null
+  const searchLabel =
+    status !== 'working'
+      ? null
+      : activeSearch
+        ? activeSearchLabelOf(searchSteps)
+        : activeCode
+          ? '正在运行代码'
+          : null
   const thinkingLabel = currentTitle ?? '正在思考'
   const statusLabel: StatusLabel =
     status === 'stopped'
@@ -782,6 +831,9 @@ export function ProcessTrack({
                 }
                 if (row.kind === 'commentary') {
                   return <CommentaryRow key={row.key} step={row.step} animate={animateRows} />
+                }
+                if (row.kind === 'code') {
+                  return <CodeRow key={row.key} step={row.step} animate={animateRows} />
                 }
                 return <SearchRow key={row.key} step={row.step} animate={animateRows} />
               })}

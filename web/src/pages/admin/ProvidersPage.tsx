@@ -26,6 +26,33 @@ import { DeleteIcon } from '../../chat/icons'
 import { createHeaderDrafts, parseHeaderDrafts, type HeaderDraft } from './providerHeaderDrafts'
 import { ProviderHeadersEditor } from './ProviderHeadersEditor'
 
+const PROTOCOL_BADGES: Record<ProviderProtocol, { label: string; className: string }> = {
+  openai: {
+    label: 'OpenAI',
+    className: 'bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-300',
+  },
+  anthropic: {
+    label: 'Anthropic',
+    className: 'bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300',
+  },
+  gemini: {
+    label: 'Gemini',
+    className: 'bg-violet-50 text-violet-700 dark:bg-violet-950/40 dark:text-violet-300',
+  },
+}
+
+const BASE_URL_FIELD: Record<ProviderProtocol, { placeholder: string; hint: string }> = {
+  openai: { placeholder: 'https://api.example.com/v1', hint: 'OpenAI 兼容地址通常以 /v1 结尾' },
+  anthropic: {
+    placeholder: 'https://api.anthropic.com',
+    hint: '可填写根地址或已包含 /v1 的网关地址',
+  },
+  gemini: {
+    placeholder: 'https://generativelanguage.googleapis.com',
+    hint: '可填写根地址或已包含 /v1beta 的网关地址',
+  },
+}
+
 export default function ProvidersPage() {
   const qc = useQueryClient()
   const {
@@ -97,7 +124,7 @@ export default function ProvidersPage() {
     <div className="mx-auto w-full max-w-6xl space-y-5">
       <PageHeader
         title="供应商"
-        description="配置 OpenAI 兼容或 Anthropic Messages 原生上游；可同步全部模型，或从目录中挑选添加。"
+        description="配置 OpenAI 兼容、Anthropic Messages 或 Gemini Interactions 原生上游；可同步全部模型，或从目录中挑选添加。"
         actions={
           <Button onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> 添加供应商
@@ -181,12 +208,10 @@ export default function ProvidersPage() {
                     <span
                       className={clsx(
                         'shrink-0 rounded-full px-2 py-0.5 text-xs',
-                        p.protocol === 'anthropic'
-                          ? 'bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300'
-                          : 'bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-300',
+                        PROTOCOL_BADGES[p.protocol].className,
                       )}
                     >
-                      {p.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI'}
+                      {PROTOCOL_BADGES[p.protocol].label}
                     </span>
                     {!p.enabled && (
                       <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-600 dark:bg-amber-950/40 dark:text-amber-400">
@@ -565,14 +590,8 @@ function ProviderModal({
           label="Base URL"
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={
-            protocol === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.example.com/v1'
-          }
-          hint={
-            protocol === 'anthropic'
-              ? '可填写根地址或已包含 /v1 的网关地址'
-              : 'OpenAI 兼容地址通常以 /v1 结尾'
-          }
+          placeholder={BASE_URL_FIELD[protocol].placeholder}
+          hint={BASE_URL_FIELD[protocol].hint}
         />
         <label className="block space-y-1.5">
           <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">协议</span>
@@ -584,6 +603,7 @@ function ProviderModal({
             options={[
               { value: 'openai', label: 'OpenAI 兼容' },
               { value: 'anthropic', label: 'Anthropic Messages 原生' },
+              { value: 'gemini', label: 'Gemini Interactions 原生' },
             ]}
           />
         </label>

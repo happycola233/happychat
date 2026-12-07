@@ -2,6 +2,7 @@ import type { MessageDTO } from '@shared/types/api'
 import type { ExportOptions } from '@shared/schemas/export'
 import {
   attachmentDisplayName,
+  codeExecutionMarkdown,
   attachmentRefsOf,
   dedupeCitations,
   encodeAssetHref,
@@ -105,7 +106,9 @@ function processBlock(m: MessageDTO, options: ExportOptions): string | null {
         ? `💬 ${step.text}`
         : step.kind === 'search'
           ? `🔎 ${searchLineOf(step.action)}`
-          : step.text
+          : step.kind === 'code'
+            ? codeExecutionMarkdown(step.execution)
+            : step.text
     for (const line of text.replace(/\r\n/g, '\n').trim().split('\n')) {
       lines.push(line ? `> ${line}` : '>')
     }

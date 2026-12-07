@@ -10,6 +10,7 @@ import {
   MODEL_ROUTE_WEIGHT_MAX,
 } from '@shared/schemas/model-config'
 import { normalizeModelPricing } from '@shared/util/cost'
+import { PROVIDER_PROTOCOL_LABELS } from '@shared/util/providerProtocol'
 import * as adminApi from '../../api/admin'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -180,11 +181,7 @@ function RouteCard({
         <span className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
           线路 {index + 1}
         </span>
-        {provider && (
-          <Badge tone="neutral">
-            {provider.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'}
-          </Badge>
-        )}
+        {provider && <Badge tone="neutral">{PROVIDER_PROTOCOL_LABELS[provider.protocol]}</Badge>}
         {provider && !provider.enabled && <Badge tone="warning">供应商已停用</Badge>}
         <div className="ml-auto flex items-center gap-1">
           <Toggle
@@ -406,7 +403,7 @@ export function ModelRoutesEditor({
 
       {mixed && (
         <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-          所有线路必须使用同一种协议的供应商（OpenAI 兼容或 Anthropic），请调整后再保存。
+          所有线路必须使用同一种协议的供应商（OpenAI 兼容、Anthropic 或 Gemini），请调整后再保存。
         </p>
       )}
 

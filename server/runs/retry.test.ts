@@ -52,6 +52,7 @@ beforeAll(async () => {
     responses: onSingleRoute((await import('./engine')).runEngine),
     chat: onSingleRoute((await import('./chat-engine')).runChatEngine),
     anthropic: onSingleRoute((await import('./anthropic-engine')).runAnthropicEngine),
+    gemini: onSingleRoute((await import('./gemini-engine')).runGeminiEngine),
     image: onSingleRoute((await import('./image-run')).runImageEngine),
   }
 })

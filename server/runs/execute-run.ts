@@ -43,7 +43,7 @@ export interface RunAttemptRuntime {
 /** 协议引擎实现的单次尝试；返回值交给编排器决定重试、换线路或结算。 */
 export type RunAttempt = (ctx: EngineContext, runtime: RunAttemptRuntime) => Promise<AttemptResult>
 
-/** 连接通知和空占位不算输出；思考、检索进展和图片同正文一样属于已经展示的内容。 */
+/** 连接通知和空占位不算输出；思考、检索与代码执行进展和图片同正文一样属于已经展示的内容。 */
 function isOutput(type: string, data: Record<string, unknown>): boolean {
   if (
     [
@@ -60,7 +60,7 @@ function isOutput(type: string, data: Record<string, unknown>): boolean {
     type === 'image.generation.completed' ||
     type === 'response.web_search_call.searching' ||
     (type === 'response.output_item.done' &&
-      ['web_search_call', 'custom_tool_call'].includes(
+      ['web_search_call', 'custom_tool_call', 'code_execution_call'].includes(
         String((data.item as { type?: string } | undefined)?.type),
       ))
   )

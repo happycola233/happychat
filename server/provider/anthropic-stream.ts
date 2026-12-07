@@ -1,9 +1,11 @@
-import type { SearchSource } from '@shared/types/domain'
+import type { CodeExecution } from '@shared/types/domain'
 import { normalizeSources } from '@shared/util/searchActivity'
+import { safeHttpUrl } from '@shared/util/url'
 import { isPlainObject } from './params'
 import type { StreamEvent } from './sse-parse'
 import type { AnthropicContentBlock, AnthropicUsage } from './anthropic'
 import { UpstreamError } from './errors'
+import type { ToolStepEffect } from './tool-step-effects'
 
 export type AnthropicStreamEffect =
   | { type: 'text'; index: number; delta: string }
@@ -12,17 +14,75 @@ export type AnthropicStreamEffect =
   | { type: 'citation'; index: number; citation: unknown; textLength: number }
   /** 任一工具调用 block 开始（客户端、服务端或 MCP 工具）。 */
   | { type: 'tool_call_start'; index: number }
-  | { type: 'web_search_start'; index: number; id: string }
-  | { type: 'web_search_input'; index: number; id: string; input: Record<string, unknown> }
-  | {
-      type: 'web_search_result'
-      index: number
-      toolUseId: string
-      errorCode?: string
-      /** 搜索成功时读到的网页（带标题）。 */
-      sources?: SearchSource[]
+  | ToolStepEffect
+
+/** 代码执行工具及其 bash / 文件编辑子工具的 server_tool_use 名称。 */
+const CODE_TOOL_LANGUAGES: Record<string, string | undefined> = {
+  code_execution: 'python',
+  bash_code_execution: 'bash',
+  text_editor_code_execution: undefined,
+}
+
+function stringField(record: Record<string, unknown>, field: string): string {
+  const value = record[field]
+  return typeof value === 'string' ? value : ''
+}
+
+function prefixedLines(text: string, prefix: string): string {
+  return text
+    .split('\n')
+    .map((line) => `${prefix}${line}`)
+    .join('\n')
+}
+
+/** 把代码执行子工具的参数折算成可读的代码：文件写入与替换以 diff 呈现，其余为命令行。 */
+function codeExecutionOf(name: string, input: Record<string, unknown>): CodeExecution {
+  if (name === 'code_execution') return { language: 'python', code: stringField(input, 'code') }
+  if (name === 'bash_code_execution')
+    return { language: 'bash', code: stringField(input, 'command') }
+  const command = stringField(input, 'command')
+  const path = stringField(input, 'path')
+  if (command === 'create') {
+    return {
+      language: 'diff',
+      code: `+++ ${path}\n${prefixedLines(stringField(input, 'file_text'), '+')}`,
     }
-  | { type: 'code_execution_error'; index: number; toolUseId: string; errorCode: string }
+  }
+  if (command === 'str_replace') {
+    return {
+      language: 'diff',
+      code: [
+        `--- ${path}`,
+        `+++ ${path}`,
+        prefixedLines(stringField(input, 'old_str'), '-'),
+        prefixedLines(stringField(input, 'new_str'), '+'),
+      ].join('\n'),
+    }
+  }
+  return { code: [command, path].filter(Boolean).join(' ') }
+}
+
+/**
+ * 代码执行结果的可展示部分：stdout 与 stderr 合并，文件查看给出文件内容。
+ * 程序化工具调用的 stdout 以 encrypted_stdout 返回，只有 stderr 与退出码可见。
+ */
+function codeResultOf(content: unknown): Partial<CodeExecution> {
+  if (!isPlainObject(content)) return {}
+  if (typeof content.error_code === 'string') {
+    const message = stringField(content, 'error_message')
+    return { failed: true, error: content.error_code, ...(message ? { output: message } : {}) }
+  }
+  const output = [content.stdout, content.stderr, content.content]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join('\n')
+    .trimEnd()
+  return {
+    ...(output ? { output } : {}),
+    ...(typeof content.return_code === 'number' && content.return_code !== 0
+      ? { failed: true }
+      : {}),
+  }
+}
 
 interface BlockState {
   block: AnthropicContentBlock
@@ -73,7 +133,7 @@ function anthropicStreamErrorStatus(type: string): number {
 
 /**
  * 单个 Messages HTTP 流的确定性聚合器。它按官方 index 保存 block 边界，同时只把可展示的
- * 文本、推理摘要、引用和搜索状态作为 effect 交给浏览器事件层。
+ * 文本、推理摘要、引用和服务端工具进展作为 effect 交给浏览器事件层。
  */
 export class AnthropicStreamAccumulator {
   private readonly blocks = new Map<number, BlockState>()
@@ -108,40 +168,7 @@ export class AnthropicStreamAccumulator {
         if (typeof block.type === 'string' && block.type.endsWith('tool_use')) {
           effects.push({ type: 'tool_call_start', index })
         }
-        if (
-          block.type === 'server_tool_use' &&
-          block.name === 'web_search' &&
-          typeof block.id === 'string'
-        ) {
-          effects.push({ type: 'web_search_start', index, id: block.id })
-        } else if (
-          block.type === 'web_search_tool_result' &&
-          typeof block.tool_use_id === 'string'
-        ) {
-          const resultError = isPlainObject(block.content) ? block.content : null
-          const sources = normalizeSources(block.content)
-          effects.push({
-            type: 'web_search_result',
-            index,
-            toolUseId: block.tool_use_id,
-            ...(typeof resultError?.error_code === 'string'
-              ? { errorCode: resultError.error_code }
-              : {}),
-            ...(sources.length ? { sources } : {}),
-          })
-        } else if (
-          block.type === 'code_execution_tool_result' &&
-          typeof block.tool_use_id === 'string' &&
-          isPlainObject(block.content) &&
-          typeof block.content.error_code === 'string'
-        ) {
-          effects.push({
-            type: 'code_execution_error',
-            index,
-            toolUseId: block.tool_use_id,
-            errorCode: block.content.error_code,
-          })
-        }
+        effects.push(...this.serverToolStartEffects(block))
         break
       }
       case 'content_block_delta': {
@@ -172,19 +199,7 @@ export class AnthropicStreamAccumulator {
         if (!state) throw new Error(`Anthropic content_block_stop 引用了未知 index ${index}`)
         state.stopped = true
         if (state.partialJson) state.block.input = JSON.parse(state.partialJson)
-        if (
-          state.block.type === 'server_tool_use' &&
-          state.block.name === 'web_search' &&
-          typeof state.block.id === 'string' &&
-          isPlainObject(state.block.input)
-        ) {
-          effects.push({
-            type: 'web_search_input',
-            index,
-            id: state.block.id,
-            input: state.block.input,
-          })
-        }
+        effects.push(...this.serverToolInputEffects(state.block))
         if (state.block.type === 'text' && Array.isArray(state.block.citations)) {
           const textLength = typeof state.block.text === 'string' ? state.block.text.length : 0
           for (const citation of state.block.citations) {
@@ -244,6 +259,104 @@ export class AnthropicStreamAccumulator {
     return [...this.blocks.entries()]
       .sort(([left], [right]) => left - right)
       .map(([, state]) => state.block)
+  }
+
+  /** 服务端工具调用或结果 block 开始；结果 block 在 start 中即完整给出。 */
+  private serverToolStartEffects(block: AnthropicContentBlock): ToolStepEffect[] {
+    if (block.type === 'server_tool_use' && typeof block.id === 'string') {
+      const name = typeof block.name === 'string' ? block.name : ''
+      if (name === 'web_search') {
+        return [{ type: 'search_start', id: block.id, action: { type: 'search' } }]
+      }
+      if (name === 'web_fetch') {
+        return [{ type: 'search_start', id: block.id, action: { type: 'open_page' } }]
+      }
+      if (name in CODE_TOOL_LANGUAGES) {
+        const language = CODE_TOOL_LANGUAGES[name]
+        return [
+          {
+            type: 'code_start',
+            id: block.id,
+            execution: { ...(language ? { language } : {}), code: '' },
+          },
+        ]
+      }
+      return []
+    }
+    if (typeof block.tool_use_id !== 'string') return []
+    const id = block.tool_use_id
+    const content = isPlainObject(block.content) ? block.content : null
+    const errorCode = typeof content?.error_code === 'string' ? content.error_code : undefined
+    switch (block.type) {
+      case 'web_search_tool_result': {
+        const sources = normalizeSources(block.content)
+        return [
+          {
+            type: 'search_done',
+            id,
+            patch: {
+              ...(errorCode ? { error: errorCode } : {}),
+              ...(sources.length ? { sources } : {}),
+            },
+            // 动态过滤可能在发起实际搜索前失败，此时没有对应的调用 block。
+            fallback: { type: 'search' },
+          },
+        ]
+      }
+      case 'web_fetch_tool_result': {
+        const url = content ? safeHttpUrl(stringField(content, 'url')) : null
+        const document = isPlainObject(content?.content) ? content.content : null
+        const title = document ? stringField(document, 'title').trim() : ''
+        return [
+          {
+            type: 'search_done',
+            id,
+            patch: {
+              ...(errorCode ? { error: errorCode } : {}),
+              ...(url ? { url, sources: [title ? { url, title } : { url }] } : {}),
+            },
+            fallback: { type: 'open_page' },
+          },
+        ]
+      }
+      case 'code_execution_tool_result':
+      case 'bash_code_execution_tool_result':
+      case 'text_editor_code_execution_tool_result':
+        return [{ type: 'code_done', id, patch: codeResultOf(block.content) }]
+      default:
+        return []
+    }
+  }
+
+  /** 直接调用的参数随 input_json_delta 到达，程序化调用的参数在 start 中已完整给出。 */
+  private serverToolInputEffects(block: AnthropicContentBlock): ToolStepEffect[] {
+    if (block.type !== 'server_tool_use' || typeof block.id !== 'string') return []
+    if (!isPlainObject(block.input)) return []
+    const name = typeof block.name === 'string' ? block.name : ''
+    if (name === 'web_search') {
+      const query = stringField(block.input, 'query').trim()
+      return [
+        {
+          type: 'search_update',
+          id: block.id,
+          action: { type: 'search', ...(query ? { queries: [query] } : {}) },
+        },
+      ]
+    }
+    if (name === 'web_fetch') {
+      const url = safeHttpUrl(stringField(block.input, 'url'))
+      return [
+        {
+          type: 'search_update',
+          id: block.id,
+          action: { type: 'open_page', ...(url ? { url } : {}) },
+        },
+      ]
+    }
+    if (name in CODE_TOOL_LANGUAGES) {
+      return [{ type: 'code_update', id: block.id, execution: codeExecutionOf(name, block.input) }]
+    }
+    return []
   }
 
   private mergeUsage(usage: Record<string, unknown>): void {

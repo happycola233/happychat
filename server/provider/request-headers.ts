@@ -10,7 +10,9 @@ export function buildProviderHeaders(
   const headers = new Headers(
     protocol === 'anthropic'
       ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-      : { Authorization: `Bearer ${apiKey}` },
+      : protocol === 'gemini'
+        ? { 'x-goog-api-key': apiKey }
+        : { Authorization: `Bearer ${apiKey}` },
   )
   for (const [name, value] of Object.entries(extraHeaders)) headers.set(name, value)
   if (json) headers.set('Content-Type', 'application/json')

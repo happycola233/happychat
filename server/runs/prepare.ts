@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
-import type { ContentPart, ModelParams } from '@shared/types/domain'
+import type { ContentPart, ModelKind, ModelParams } from '@shared/types/domain'
 import type { ContextAttachmentSelection, ContextPolicy } from '@shared/types/context'
 import {
   DEFAULT_CONTEXT_POLICY,
@@ -19,10 +19,15 @@ import { buildPromptVars } from './promptVars'
 import { must } from '../lib/assert'
 import { buildChatBody, buildChatMessages } from '../provider/chat'
 import { buildAnthropicBody, buildAnthropicMessages } from '../provider/anthropic'
+import { buildGeminiBody, buildGeminiInput } from '../provider/gemini'
 import { buildInput, type ResolvedAttachment } from '../provider/context'
 import { buildImageBody, buildImageEditBody, buildResponseBody } from '../provider/params'
 import { promptCacheKeyForConversation } from '../provider/promptCache'
-import type { AnthropicReplayContextV1, ProviderReplayContext } from '../provider/reasoning-replay'
+import type {
+  AnthropicReplayContextV1,
+  GeminiReplayContextV1,
+  ProviderReplayContext,
+} from '../provider/reasoning-replay'
 import { buildPath, getConversationMessages, getOwnedConversation } from '../services/conversations'
 import { getRunnableModel, type RunnableModel } from '../services/models'
 import { freezeRunPricing } from '../services/model-pricing'
@@ -32,7 +37,12 @@ import {
   prepareQuotaAdmission,
   type QuotaCycleClaim,
 } from '../services/quota'
-import { fileInputMime, isImageMime, isSupportedFileInputMime } from '@shared/util/fileTypes'
+import {
+  fileInputMime,
+  isImageMime,
+  isSupportedFileInputMime,
+  requiresNativeDocumentFormat,
+} from '@shared/util/fileTypes'
 import { toDataUrl, uploadFileExists } from '../storage/files'
 import type {
   ConvRow,
@@ -154,53 +164,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * 读取服务端私有信封时执行严格来源门控。历史未知版本、损坏数据或来源变化都只会
- * 静默跳过，不能让一条无法重放的 opaque 密文打断正常对话。
- */
-export function selectReasoningReplayItems(args: {
+interface ReplaySelectionArgs {
   enabled: boolean
   context: ProviderReplayContext | Record<string, unknown> | null
   providerId: string
   providerBaseUrl: string
   upstreamModelId: string
-}): unknown[] | undefined {
-  if (!args.enabled || !isRecord(args.context) || args.context.version !== 1) return undefined
-  if (!isRecord(args.context.source) || !Array.isArray(args.context.items)) return undefined
-
-  const source = args.context.source
-  if (
-    source.providerId !== args.providerId ||
-    source.providerBaseUrl !== args.providerBaseUrl ||
-    source.upstreamModelId !== args.upstreamModelId
-  ) {
-    return undefined
-  }
-  return args.context.items
 }
 
-/** Anthropic 原始 content[] 只允许回到完全相同的提供商、Base URL 与模型。 */
-export function selectAnthropicReplayContent(args: {
-  enabled: boolean
-  context: ProviderReplayContext | Record<string, unknown> | null
-  providerId: string
-  providerBaseUrl: string
-  upstreamModelId: string
-}): AnthropicReplayContextV1['content'] | undefined {
-  if (!args.enabled || !isRecord(args.context) || args.context.version !== 1) return undefined
-  if (args.context.protocol !== 'anthropic_messages' || !Array.isArray(args.context.content)) {
-    return undefined
-  }
-  if (!isRecord(args.context.source)) return undefined
+/**
+ * 读取服务端私有信封时执行严格来源门控：只允许回到完全相同的提供商、Base URL 与上游模型。
+ * 历史未知版本、损坏数据或来源变化都只会静默跳过，不能让一条无法重放的 opaque 密文打断正常对话。
+ */
+function replayContextFromSameSource(args: ReplaySelectionArgs): Record<string, unknown> | null {
+  if (!args.enabled || !isRecord(args.context) || args.context.version !== 1) return null
   const source = args.context.source
   if (
+    !isRecord(source) ||
     source.providerId !== args.providerId ||
     source.providerBaseUrl !== args.providerBaseUrl ||
     source.upstreamModelId !== args.upstreamModelId
   ) {
-    return undefined
+    return null
   }
-  return args.context.content.filter(isRecord)
+  return args.context
+}
+
+export function selectReasoningReplayItems(args: ReplaySelectionArgs): unknown[] | undefined {
+  const context = replayContextFromSameSource(args)
+  return context && Array.isArray(context.items) ? context.items : undefined
+}
+
+/** Anthropic 原始 content[]。 */
+export function selectAnthropicReplayContent(
+  args: ReplaySelectionArgs,
+): AnthropicReplayContextV1['content'] | undefined {
+  const context = replayContextFromSameSource(args)
+  if (context?.protocol !== 'anthropic_messages' || !Array.isArray(context.content))
+    return undefined
+  return context.content.filter(isRecord)
+}
+
+/** Gemini Interactions 模型侧原始 steps。 */
+export function selectGeminiReplaySteps(
+  args: ReplaySelectionArgs,
+): GeminiReplayContextV1['steps'] | undefined {
+  const context = replayContextFromSameSource(args)
+  if (context?.protocol !== 'gemini_interactions' || !Array.isArray(context.steps)) return undefined
+  return context.steps.filter(isRecord)
 }
 
 /** 读取路径中引用的附件为内联 data URL（请求构建用）。 */
@@ -242,8 +253,9 @@ async function resolveAttachments(
   return map
 }
 
-/** 在入队前校验当前选择的附件是否能映射为 Anthropic content blocks。 */
-async function validateAnthropicAttachments(
+/** 在入队前校验当前选择的附件能否映射为 Anthropic / Gemini 的原生图片与文档内容。 */
+async function validateNativeDocumentAttachments(
+  modelKind: ModelKind,
   pathMessages: MsgRow[],
   newAttachments: AttachmentRef[],
   imageSources: ImageSourceRef[],
@@ -289,7 +301,7 @@ async function validateAnthropicAttachments(
         return {
           ok: false,
           status: 400,
-          message: `Anthropic 图片输入不支持：${attachment.filename}`,
+          message: `图片格式不支持：${attachment.filename}`,
           code: 'unsupported_image_input',
         }
       }
@@ -297,11 +309,11 @@ async function validateAnthropicAttachments(
     }
 
     const mime = fileInputMime(attachment.filename, attachment.mime)
-    if (!isSupportedFileInputMime(mime, 'anthropic')) {
+    if (!isSupportedFileInputMime(mime, modelKind)) {
       return {
         ok: false,
         status: 400,
-        message: `Anthropic Messages 仅支持 PDF 与纯文本文件：${attachment.filename}`,
+        message: `当前模型仅支持 PDF 与纯文本文件：${attachment.filename}`,
         code: 'unsupported_file_type',
       }
     }
@@ -422,6 +434,10 @@ async function createAssistantAndRun(opts: {
           model.kind === 'anthropic' && m.role === 'assistant'
             ? selectAnthropicReplayContent(replaySource)
             : undefined
+        const geminiSteps =
+          model.kind === 'gemini' && m.role === 'assistant'
+            ? selectGeminiReplaySteps(replaySource)
+            : undefined
         return {
           role: m.role,
           content: m.content,
@@ -429,6 +445,7 @@ async function createAssistantAndRun(opts: {
           runtimeContext: m.runtimeContext,
           ...(reasoningItems ? { reasoningItems } : {}),
           ...(anthropicContent ? { anthropicContent } : {}),
+          ...(geminiSteps ? { geminiSteps } : {}),
         }
       })
     // 始终读取模型当前提示词：管理员更新后，旧会话的下一次请求立即生效。
@@ -465,6 +482,14 @@ async function createAssistantAndRun(opts: {
         body = buildAnthropicBody({
           model,
           messages: buildAnthropicMessages(pathMessages, attMap),
+          instructions: finalInstructions,
+          userParams: effectiveUserParams,
+          stream: true,
+        })
+      } else if (model.kind === 'gemini') {
+        body = buildGeminiBody({
+          model,
+          input: buildGeminiInput(pathMessages, attMap),
           instructions: finalInstructions,
           userParams: effectiveUserParams,
           stream: true,
@@ -734,7 +759,7 @@ export async function prepareRun(args: PrepareArgs): Promise<PrepareResult> {
     model,
   )
   if (selectionError) return selectionError
-  if (model.kind === 'anthropic') {
+  if (requiresNativeDocumentFormat(model.kind)) {
     const parentPath = parentId ? buildPath(availableMessages, parentId) : []
     const selected = selectContext(
       parentPath,
@@ -748,7 +773,8 @@ export async function prepareRun(args: PrepareArgs): Promise<PrepareResult> {
       kind: part.type === 'input_file' ? ('file' as const) : ('image' as const),
       filename: part.type === 'input_file' ? part.filename : '',
     }))
-    const attachmentValidationError = await validateAnthropicAttachments(
+    const attachmentValidationError = await validateNativeDocumentAttachments(
+      model.kind,
       selected.messages,
       [...refs, ...extraRefs],
       sourceRefs,
@@ -983,7 +1009,7 @@ export async function prepareRegenerate(args: RegenerateArgs): Promise<PrepareRe
     model,
   )
   if (selectionError) return selectionError
-  if (model.kind === 'anthropic') {
+  if (requiresNativeDocumentFormat(model.kind)) {
     const parentPath = buildPath(allMessages, oldAssistant.parentId)
     const selected = selectContext(
       parentPath,
@@ -993,7 +1019,12 @@ export async function prepareRegenerate(args: RegenerateArgs): Promise<PrepareRe
       allMessages,
     )
     const selectedPath = withExtraContextAttachments(selected.messages, selected.extraAttachments)
-    const attachmentValidationError = await validateAnthropicAttachments(selectedPath, [], [])
+    const attachmentValidationError = await validateNativeDocumentAttachments(
+      model.kind,
+      selectedPath,
+      [],
+      [],
+    )
     if (attachmentValidationError) return attachmentValidationError
   }
 

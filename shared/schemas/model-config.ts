@@ -30,7 +30,7 @@ export const providerCreateSchema = z.object({
   name: z.string().trim().min(1, '请填写名称').max(60),
   baseUrl: z.string().url('Base URL 格式不正确'),
   apiKey: z.string().min(1, '请填写 API Key'),
-  protocol: z.enum(['openai', 'anthropic']).default('openai'),
+  protocol: z.enum(['openai', 'anthropic', 'gemini']).default('openai'),
   extraHeaders: providerHeadersSchema.optional(),
 })
 
@@ -38,7 +38,7 @@ export const providerUpdateSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   baseUrl: z.string().url('Base URL 格式不正确').optional(),
   apiKey: z.string().min(1).optional(),
-  protocol: z.enum(['openai', 'anthropic']).optional(),
+  protocol: z.enum(['openai', 'anthropic', 'gemini']).optional(),
   enabled: z.boolean().optional(),
   extraHeaders: providerHeadersSchema.optional(),
 })
@@ -328,7 +328,7 @@ export const modelUpdateSchema = z.object({
   icon: modelIconSchema.nullable().optional(),
   groupId: z.string().min(1).nullable().optional(),
   enabled: z.boolean().optional(),
-  kind: z.enum(['responses', 'chat', 'anthropic', 'image']).optional(),
+  kind: z.enum(['responses', 'chat', 'anthropic', 'gemini', 'image']).optional(),
   capabilities: capabilitiesSchema.optional(),
   defaultSystemPrompt: z.string().nullable().optional(),
   defaultParams: modelParamsSchema.nullable().optional(),
@@ -362,7 +362,7 @@ export const modelCreateSchema = z.object({
   tags: modelTagsSchema.default([]),
   icon: modelIconSchema.nullable().default(null),
   groupId: z.string().min(1).nullable().default(null),
-  kind: z.enum(['responses', 'chat', 'anthropic', 'image']).default('responses'),
+  kind: z.enum(['responses', 'chat', 'anthropic', 'gemini', 'image']).default('responses'),
   enabled: z.boolean().default(true),
   capabilities: capabilitiesSchema.default(defaultCapabilities),
   defaultSystemPrompt: z.string().nullable().optional(),

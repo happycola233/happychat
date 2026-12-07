@@ -23,6 +23,22 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
+/**
+ * 原生协议（Anthropic / Gemini）的 tools 直接取自高级 JSON 模板：联网类条目随联网开关整体
+ * 启停，其余工具原样下发。显式空数组表示不下发任何工具；只是关闭联网而无剩余工具时省略字段。
+ */
+export function toolsGatedByWebToggle(
+  configuredTools: unknown,
+  webEnabled: boolean,
+  isWebTool: (tool: Record<string, unknown>) => boolean,
+): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(configuredTools)) return undefined
+  const tools = configuredTools
+    .filter(isPlainObject)
+    .filter((tool) => webEnabled || !isWebTool(tool))
+  return tools.length > 0 || configuredTools.length === 0 ? tools : undefined
+}
+
 const WEB_SEARCH_TOOL_TYPES = new Set(['web_search', 'web_search_preview'])
 
 /**

@@ -10,7 +10,7 @@ export type CostCurrency = 'USD' | 'CNY'
 export type CostBasis = 'upstream' | 'billed'
 
 /** 上游原生协议；决定鉴权头、版本路径与模型目录的解析方式。 */
-export type ProviderProtocol = 'openai' | 'anthropic'
+export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini'
 
 // ========================= 站内公告 =========================
 
@@ -297,7 +297,8 @@ export interface BillingUsage {
   startedAt: number
 }
 
-export type ModelKind = 'responses' | 'chat' | 'anthropic' | 'image'
+/** gemini 指 Gemini Interactions API（/v1beta/interactions），不是旧的 generateContent。 */
+export type ModelKind = 'responses' | 'chat' | 'anthropic' | 'gemini' | 'image'
 
 /**
  * 模型在用户端的开放范围。
@@ -474,11 +475,28 @@ export interface SearchSource {
 /** Responses API assistant message item 的语义阶段。 */
 export type AssistantPhase = 'commentary' | 'final_answer'
 
+/**
+ * 一次服务端代码执行（Anthropic code_execution 及其 bash / 文件编辑子工具、Gemini code_execution）。
+ * 文件编辑操作也折算成一段可读的命令，界面与导出只需处理「代码 + 输出」一种形态。
+ */
+export interface CodeExecution {
+  /** 代码语言（python / bash / diff 等），用于高亮；上游未给出时缺省。 */
+  language?: string
+  code: string
+  /** 可展示的输出（stdout 与 stderr 合并）；Anthropic 程序化调用的 stdout 是密文，不在其中。 */
+  output?: string
+  /** 代码以非零退出码结束、上游标记 is_error，或工具本身报错。 */
+  failed?: boolean
+  /** 服务端工具以 HTTP 200 返回的业务错误码，例如 execution_time_exceeded。 */
+  error?: string
+}
+
 /** 一轮生成中按真实发生顺序持久化的过程条目。 */
 export type ProcessStep =
   | { kind: 'reasoning'; text: string }
   | { kind: 'commentary'; text: string }
   | { kind: 'search'; action: SearchAction }
+  | { kind: 'code'; execution: CodeExecution }
 
 /** web_search 引用注释（Responses API 扁平结构） */
 export interface UrlCitation {

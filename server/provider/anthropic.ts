@@ -5,7 +5,7 @@ import { isSupportedFileInputMime } from '@shared/util/fileTypes'
 import { effectiveWebSearchEnabled } from '@shared/util/searchTools'
 import { commentaryTextsOf } from '@shared/util/processTrack'
 import type { PathMessage, ResolvedAttachment } from './context'
-import { isPlainObject, mergeDeep, type RequestModelConfig } from './params'
+import { isPlainObject, mergeDeep, toolsGatedByWebToggle, type RequestModelConfig } from './params'
 
 export type AnthropicContentBlock = Record<string, unknown>
 
@@ -148,22 +148,12 @@ export function withHistoryCacheBreakpoint(
   })
 }
 
-function isAnthropicWebSearchTool(tool: unknown): tool is Record<string, unknown> {
-  return isPlainObject(tool) && typeof tool.type === 'string' && tool.type.startsWith('web_search_')
-}
-
-function buildAnthropicTools(
-  enabled: boolean,
-  configuredTools: unknown,
-): Record<string, unknown>[] | undefined {
-  if (!Array.isArray(configuredTools)) return undefined
-  if (configuredTools.length === 0) return []
-
-  const otherTools = configuredTools.filter((tool) => !isAnthropicWebSearchTool(tool))
-  if (!enabled) return otherTools.length > 0 ? otherTools.filter(isPlainObject) : undefined
-
-  const configuredSearch = configuredTools.find(isAnthropicWebSearchTool)
-  return [...(configuredSearch ? [configuredSearch] : []), ...otherTools].filter(isPlainObject)
+/** 联网搜索与网页抓取（含动态过滤版本）随联网开关启停；代码执行等其余工具原样下发。 */
+function isAnthropicWebTool(tool: Record<string, unknown>): boolean {
+  return (
+    typeof tool.type === 'string' &&
+    (tool.type.startsWith('web_search_') || tool.type.startsWith('web_fetch_'))
+  )
 }
 
 export interface BuildAnthropicBodyOptions {
@@ -251,7 +241,11 @@ export function buildAnthropicBody(options: BuildAnthropicBodyOptions): Record<s
     )
   }
 
-  const tools = buildAnthropicTools(effectiveWebSearchEnabled(model, userParams), hardParams.tools)
+  const tools = toolsGatedByWebToggle(
+    hardParams.tools,
+    effectiveWebSearchEnabled(model, userParams),
+    isAnthropicWebTool,
+  )
   if (tools) body.tools = tools
   if (typeof body.max_tokens !== 'number') {
     throw new Error('Anthropic Messages API 必须配置 max_output_tokens（请求字段 max_tokens）')
@@ -278,16 +272,31 @@ export function mapAnthropicUsage(usage: AnthropicUsage | null | undefined): Mes
   }
 }
 
+/**
+ * 搜索结果引用自带网址；网页抓取的文档引用（char_location）只给出文档标题，
+ * 由 pageUrlOfTitle 按本轮读取过的页面还原网址，无法还原的引用不展示。
+ */
 export function anthropicCitation(
   citation: unknown,
   startIndex: number,
   endIndex: number,
+  pageUrlOfTitle: (title: string) => string | undefined,
 ): UrlCitation | null {
-  if (!isPlainObject(citation) || typeof citation.url !== 'string') return null
+  if (!isPlainObject(citation)) return null
+  const title = typeof citation.title === 'string' ? citation.title : undefined
+  const documentTitle =
+    typeof citation.document_title === 'string' ? citation.document_title : undefined
+  const url =
+    typeof citation.url === 'string'
+      ? citation.url
+      : documentTitle
+        ? pageUrlOfTitle(documentTitle)
+        : undefined
+  if (!url) return null
   return {
     type: 'url_citation',
-    url: citation.url,
-    title: typeof citation.title === 'string' ? citation.title : citation.url,
+    url,
+    title: title ?? documentTitle ?? url,
     start_index: startIndex,
     end_index: endIndex,
   }

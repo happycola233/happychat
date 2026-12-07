@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WireEvent } from '@shared/types/events'
-import { hasActiveSearch, initialLive, reduceEvent, reduceEvents } from './eventReducer'
+import {
+  hasActiveCode,
+  hasActiveSearch,
+  initialLive,
+  liveStepsFromPersisted,
+  reduceEvent,
+  reduceEvents,
+} from './eventReducer'
 import type { LiveMessage, LiveSearchStep } from './eventReducer'
 
 const event = (type: string, data: Record<string, unknown> = {}): WireEvent => ({
@@ -893,5 +900,55 @@ describe('search call tracking', () => {
     expect(refusal.imageAttachmentId).toBeUndefined()
     expect(refusal.imagePreviewAttachmentId).toBeUndefined()
     expect(refusal.imageRevisedPrompt).toBeUndefined()
+  })
+
+  it('tracks code execution items from start to completion and settles them on run.done', () => {
+    const codeItem = (status: string, execution: Record<string, unknown>) => ({
+      output_index: 0,
+      item: { type: 'code_execution_call', id: 'code_1', status, execution },
+    })
+    let live = reduceEvents(initialLive(), [
+      event('response.output_item.added', codeItem('in_progress', { code: '' })),
+      event(
+        'response.output_item.added',
+        codeItem('in_progress', { language: 'python', code: 'print(1)' }),
+      ),
+    ])
+    expect(live.processSteps).toEqual([
+      {
+        kind: 'code',
+        id: 'code_1',
+        status: 'running',
+        execution: { language: 'python', code: 'print(1)' },
+      },
+    ])
+    expect(hasActiveCode(live.processSteps)).toBe(true)
+
+    live = reduceEvent(
+      live,
+      event(
+        'response.output_item.done',
+        codeItem('completed', { language: 'python', code: 'print(1)', output: '1' }),
+      ),
+    )
+    expect(hasActiveCode(live.processSteps)).toBe(false)
+
+    const finalSteps = [
+      { kind: 'code', execution: { language: 'python', code: 'print(1)', output: '1' } },
+    ]
+    const done = reduceEvent(
+      live,
+      event('run.done', { state: 'completed', processSteps: finalSteps }),
+    )
+    // 终态与实时状态一致时保留行身份，避免重播入场动画。
+    expect(done.processSteps[0]).toBe(live.processSteps[0])
+    expect(liveStepsFromPersisted(finalSteps as never)).toEqual([
+      {
+        kind: 'code',
+        id: 'saved-code-0',
+        status: 'completed',
+        execution: { language: 'python', code: 'print(1)', output: '1' },
+      },
+    ])
   })
 })

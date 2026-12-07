@@ -3,6 +3,7 @@ import {
   isImageMime,
   isOfficePdfSource,
   isSupportedFileInputMime,
+  requiresNativeDocumentFormat,
   uploadMime,
 } from '@shared/util/fileTypes'
 
@@ -40,7 +41,7 @@ export function attachmentInputError(
   }
   if (!canFile) return '当前模型不支持文件输入，请移除文件或切换模型'
   if (
-    modelKind === 'anthropic' &&
+    requiresNativeDocumentFormat(modelKind) &&
     !isSupportedFileInputMime(mime, modelKind) &&
     !(convertsOfficeToPdf && isOfficePdfSource(mime))
   ) {

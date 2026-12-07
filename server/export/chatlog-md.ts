@@ -1,6 +1,7 @@
 import { stringify } from 'yaml'
 import type { ExportOptions } from '@shared/schemas/export'
 import type { ContentPart, ProcessStep, UrlCitation } from '@shared/types/domain'
+import { fencedBlock } from '@shared/util/markdownFence'
 import { safeHttpUrl } from '@shared/util/url'
 import {
   attachmentDisplayName,
@@ -158,6 +159,11 @@ function citationRecords(citations: UrlCitation[] | null | undefined): UrlCitati
 }
 
 function processPart(step: ProcessStep): string {
+  if (step.kind === 'code') {
+    // 规范 v2 没有代码执行块；按 x-* 扩展块写出，读取器会完整保留。
+    const { code, ...details } = step.execution
+    return explicitPart('x-code_execution', fencedBlock(code, details.language), details)
+  }
   if (step.kind !== 'search') return explicitPart(step.kind, step.text)
   const kind =
     step.action.type === 'open_page' || step.action.type === 'find_in_page'

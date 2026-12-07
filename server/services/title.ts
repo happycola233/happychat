@@ -8,12 +8,15 @@ import { calculateRequestCost, imageCostAmounts } from '@shared/util/cost'
 import { freezeRunPricing } from './model-pricing'
 import { isRouteFault, orderRouteCandidates, routeHealth, type RouteTarget } from './model-routes'
 import { anthropicModelProfile } from '@shared/util/anthropic'
+import { geminiModelProfile } from '@shared/util/gemini'
 import { titleLocaleFromBrowser } from '@shared/util/titleLocale'
 import { db } from '../db/client'
 import { conversations, models, runs, usageLogs } from '../db/schema'
 import { mapAnthropicUsage, type AnthropicUsage } from '../provider/anthropic'
 import { classifyAnthropicTerminal } from '../provider/anthropic-terminal'
 import { buildChatBody, mapChatUsage } from '../provider/chat'
+import { geminiOutputText, mapGeminiUsage, type GeminiUsage } from '../provider/gemini'
+import { classifyGeminiTerminal } from '../provider/gemini-terminal'
 import type { ChatChunk } from '../provider/chat'
 import { classifyChatTerminal } from '../provider/chat-terminal'
 import { providerClientFromRow } from '../provider/client'
@@ -153,6 +156,22 @@ async function callTitleModel(
         .join(''),
       usage: mapAnthropicUsage(resp.usage),
       ...titleTerminalResult(classifyAnthropicTerminal(resp.stop_reason)),
+    }
+  }
+  if (m.kind === 'gemini') {
+    const profile = geminiModelProfile(m.modelId)
+    // 标题使用型号允许的最低思考档位；默认不思考的型号省略该参数即可。
+    const thinkingLevel = profile.canDisableThinking ? null : profile.thinkingLevels[0]
+    const resp = (await client.createGeminiInteraction({
+      model: target.upstreamModelId,
+      input: [{ type: 'user_input', content: [{ type: 'text', text: prompt }] }],
+      store: false,
+      ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+    })) as { steps?: unknown; usage?: GeminiUsage; status?: string | null }
+    return {
+      text: geminiOutputText(resp.steps),
+      usage: mapGeminiUsage(resp.usage),
+      ...titleTerminalResult(classifyGeminiTerminal(resp.status)),
     }
   }
   const configuredBody = buildResponseBody({

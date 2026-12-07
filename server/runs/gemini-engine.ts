@@ -1,0 +1,299 @@
+import type { MessageUsage, ProcessStep, UrlCitation } from '@shared/types/domain'
+import { RUN_EVENT_TYPE } from '@shared/types/events'
+import {
+  geminiCitation,
+  mapGeminiUsage,
+  resolveGroundingRedirect,
+  type GeminiStep,
+} from '../provider/gemini'
+import {
+  GeminiStreamAccumulator,
+  geminiErrorFromObject,
+  isGeminiBlockedError,
+} from '../provider/gemini-stream'
+import { classifyGeminiTerminal } from '../provider/gemini-terminal'
+import { addMessageUsage } from '../provider/usage'
+import { providerClientFromRow } from '../provider/client'
+import { UpstreamError } from '../provider/errors'
+import type { GeminiReplayContextV1 } from '../provider/reasoning-replay'
+import {
+  collectProviderOpaqueStrings,
+  redactProviderOpaqueContent,
+} from '../provider/opaque-content'
+import type { AttemptResult } from './finalize'
+import type { EngineContext, RunExecution } from './types'
+import { executeRun, type RunAttemptRuntime } from './execute-run'
+import { ToolStepTracker } from './tool-steps'
+
+/** 长输出由服务端按 64K 分段；超过 max_output_tokens 所需段数说明上游状态异常。 */
+const MAX_CONTINUATION_HOPS = 20
+
+const EMPTY_USAGE: MessageUsage = {
+  inputTokens: 0,
+  cacheWriteTokens: 0,
+  cachedTokens: 0,
+  outputTokens: 0,
+  reasoningTokens: 0,
+  totalTokens: 0,
+}
+
+function replayContext(ctx: EngineContext, steps: GeminiStep[]): GeminiReplayContextV1 | null {
+  if (!ctx.model.replayProviderContext || steps.length === 0) return null
+  return {
+    version: 1,
+    protocol: 'gemini_interactions',
+    source: {
+      providerId: ctx.provider.id,
+      providerBaseUrl: ctx.provider.baseUrl,
+      upstreamModelId: ctx.model.modelId,
+    },
+    steps,
+  }
+}
+
+/** 截断时可能留下没有结果的工具调用，这样的 steps 无法作为下一轮的历史回放。 */
+function hasUnresolvedToolCall(steps: GeminiStep[]): boolean {
+  const resolvedCallIds = new Set(
+    steps.flatMap((step) =>
+      typeof step.type === 'string' &&
+      step.type.endsWith('_result') &&
+      typeof step.call_id === 'string'
+        ? [step.call_id]
+        : [],
+    ),
+  )
+  return steps.some(
+    (step) =>
+      typeof step.type === 'string' &&
+      step.type.endsWith('_call') &&
+      typeof step.id === 'string' &&
+      !resolvedCallIds.has(step.id),
+  )
+}
+
+/** Gemini Interactions 引擎：原生消费 step SSE，并翻译成本站统一事件协议。 */
+export async function runGeminiEngine(execution: RunExecution): Promise<void> {
+  await executeRun(execution, runGeminiAttempt)
+}
+
+async function runGeminiAttempt(
+  ctx: EngineContext,
+  runtime: RunAttemptRuntime,
+): Promise<AttemptResult> {
+  const { startedAt, persistEmit, upstreamResponseTiming, recordError } = runtime
+  const sensitiveProviderContent = new Set(collectProviderOpaqueStrings(ctx.body))
+  let text = ''
+  const processSteps: ProcessStep[] = []
+  const reasoningStepByPartKey = new Map<string, Extract<ProcessStep, { kind: 'reasoning' }>>()
+  const annotations: UrlCitation[] = []
+  const toolSteps = new ToolStepTracker(processSteps, persistEmit)
+  /** 同一来源常被多处引用，跳转链接只解析一次。 */
+  const resolvedCitationUrls = new Map<string, Promise<string>>()
+  let usage = { ...EMPTY_USAGE }
+  let state: 'completed' | 'incomplete' | 'failed' | 'canceled'
+  let incompleteReason: string | null = null
+  let errorMessage: string | null = null
+  let errorType: string | null = null
+  let errorCode: string | null = null
+  let httpStatus: number | null = null
+  let upstreamResponseId: string | null = null
+  let blocked = false
+  /**
+   * 与 Anthropic 引擎相同：model_output 流出时无法预知其后是否还有工具调用。正文先照常下发，
+   * 随后一旦出现工具调用，就把上一个工具调用之后的全部正文改归 commentary。跨续跑分段保留。
+   */
+  let pendingAnswer: { itemId: string; processStepIndex: number } | null = null
+  const rawSteps: GeminiStep[] = []
+
+  const resolveCitationUrl = (url: string): Promise<string> => {
+    let resolved = resolvedCitationUrls.get(url)
+    if (!resolved) {
+      resolved = resolveGroundingRedirect(url)
+      resolvedCitationUrls.set(url, resolved)
+    }
+    return resolved
+  }
+
+  try {
+    const client = providerClientFromRow(ctx.provider, upstreamResponseTiming)
+    let requestBody = ctx.body
+    let finalStatus: string | null = null
+
+    for (let hop = 0; ; hop++) {
+      const billingStartedAt = Date.now()
+      const accumulator = new GeminiStreamAccumulator()
+
+      try {
+        for await (const event of client.createGeminiInteractionStream(
+          requestBody,
+          ctx.abortController.signal,
+        )) {
+          const eventType =
+            typeof event.data.event_type === 'string' ? event.data.event_type : event.type
+          // interaction.created 才表示上游开始响应；续跑分段仍属于同次尝试，沿用第一段的起点。
+          if (hop === 0 && eventType === 'interaction.created') {
+            persistEmit('response.created', {})
+          }
+          collectProviderOpaqueStrings(event.data).forEach((value) =>
+            sensitiveProviderContent.add(value),
+          )
+          for (const effect of accumulator.accept(event)) {
+            if (effect.type === 'text') {
+              if (!pendingAnswer) {
+                pendingAnswer = {
+                  itemId: `gemini-text-${hop}:${effect.index}`,
+                  processStepIndex: processSteps.length,
+                }
+                persistEmit(RUN_EVENT_TYPE.answerStarted, { itemId: pendingAnswer.itemId })
+              }
+              text += effect.delta
+              persistEmit('response.output_text.delta', {
+                item_id: pendingAnswer.itemId,
+                delta: effect.delta,
+              })
+            } else if (effect.type === 'tool_call_start') {
+              if (pendingAnswer) {
+                processSteps.splice(pendingAnswer.processStepIndex, 0, {
+                  kind: 'commentary',
+                  text,
+                })
+                persistEmit(RUN_EVENT_TYPE.outputItemReclassified, {
+                  itemId: pendingAnswer.itemId,
+                  phase: 'commentary',
+                  commentaryText: text,
+                  answerText: '',
+                  annotations: [],
+                })
+                text = ''
+                annotations.length = 0
+                pendingAnswer = null
+              }
+            } else if (effect.type === 'thinking') {
+              const partKey = `${hop}:${effect.index}`
+              let reasoningStep = reasoningStepByPartKey.get(partKey)
+              if (!reasoningStep) {
+                reasoningStep = { kind: 'reasoning', text: '' }
+                reasoningStepByPartKey.set(partKey, reasoningStep)
+                processSteps.push(reasoningStep)
+              }
+              reasoningStep.text += effect.delta
+              persistEmit('response.reasoning_summary_text.delta', {
+                delta: effect.delta,
+                item_id: `gemini-thought-${partKey}`,
+                summary_index: 0,
+              })
+            } else if (effect.type === 'citation') {
+              // 注释在所属 model_output 的文本之后到达，此时该 step 的文本正好位于正文末尾。
+              const citation = geminiCitation(
+                effect.annotation,
+                effect.stepText,
+                text.length - effect.stepText.length,
+              )
+              if (citation) {
+                const resolved = { ...citation, url: await resolveCitationUrl(citation.url) }
+                annotations.push(resolved)
+                persistEmit('response.output_text.annotation.added', { annotation: resolved })
+              }
+            } else {
+              toolSteps.apply(effect)
+            }
+          }
+        }
+      } finally {
+        // 流内报错或断流时也保留已经上报的用量，重试不会抹去失败尝试的成本。
+        const segment = mapGeminiUsage(accumulator.usage)
+        usage = addMessageUsage(usage, {
+          ...segment,
+          billingSegments: [{ ...segment, startedAt: billingStartedAt }],
+        })
+        upstreamResponseId = accumulator.interactionId ?? upstreamResponseId
+      }
+
+      rawSteps.push(...accumulator.finish())
+      finalStatus = accumulator.status
+
+      if (finalStatus === 'failed' && accumulator.errors.length > 0) {
+        blocked = accumulator.errors.some(isGeminiBlockedError)
+        throw geminiErrorFromObject(accumulator.errors[0], 'Gemini 生成失败')
+      }
+      if (finalStatus !== 'requires_continuation') break
+      if (!accumulator.continuationToken || hop >= MAX_CONTINUATION_HOPS - 1) {
+        throw new UpstreamError({
+          message: 'Gemini 长输出续跑次数过多，已停止继续请求。',
+          status: 500,
+          type: 'continuation_limit',
+        })
+      }
+      // store=false 时续跑重发原始输入，由 continuation_token 指明已生成的进度。
+      requestBody = { ...ctx.body, continuation_token: accumulator.continuationToken }
+    }
+
+    const terminal = classifyGeminiTerminal(finalStatus)
+    state = terminal.state
+    incompleteReason = terminal.incompleteReason
+    errorType = terminal.errorType
+    if (terminal.errorType === 'tool_use') {
+      errorMessage = '模型请求了本站不支持的客户端工具，生成已停止。'
+    } else if (terminal.errorType === 'invalid_response') {
+      errorMessage = `Gemini 返回了不支持的状态：${finalStatus ?? '无'}`
+    } else if (terminal.state === 'failed') {
+      errorMessage = 'Gemini 未能完成本次生成。'
+    }
+  } catch (error) {
+    if (ctx.abortController.signal.aborted) {
+      state = 'canceled'
+    } else {
+      const upstreamError = error instanceof UpstreamError ? error : null
+      recordError(upstreamError, [...sensitiveProviderContent])
+      state = 'failed'
+      errorMessage = upstreamError
+        ? upstreamError.toUserMessage([...sensitiveProviderContent])
+        : redactProviderOpaqueContent(error instanceof Error ? error.message : '生成失败', [
+            ...sensitiveProviderContent,
+          ])
+      errorType = upstreamError?.type
+        ? redactProviderOpaqueContent(upstreamError.type, [...sensitiveProviderContent])
+        : error instanceof Error
+          ? error.name
+          : null
+      errorCode = upstreamError?.code
+        ? redactProviderOpaqueContent(upstreamError.code, [...sensitiveProviderContent])
+        : null
+      httpStatus = upstreamError?.status ?? null
+    }
+  }
+
+  if (blocked) {
+    // 内容被安全策略拦截：丢弃已展示的部分输出，与 Anthropic 拒绝的处理一致。
+    text = ''
+    annotations.length = 0
+    processSteps.length = 0
+    rawSteps.length = 0
+  }
+
+  const truncatedWithUnresolvedToolCall = state === 'incomplete' && hasUnresolvedToolCall(rawSteps)
+
+  return {
+    run: ctx.run,
+    assistantMessage: ctx.assistantMessage,
+    conversation: ctx.conversation,
+    model: ctx.model,
+    state,
+    text,
+    ...(blocked ? { content: [] } : {}),
+    processSteps,
+    annotations,
+    usage,
+    incompleteReason,
+    errorMessage,
+    errorType,
+    errorCode,
+    httpStatus,
+    upstreamResponseId,
+    providerReplayContext: truncatedWithUnresolvedToolCall ? null : replayContext(ctx, rawSteps),
+    discardPartialOutput: blocked,
+    startedAt,
+    upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,
+    persistEmit,
+  }
+}

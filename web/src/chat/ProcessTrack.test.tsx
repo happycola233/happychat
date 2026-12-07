@@ -267,6 +267,77 @@ describe('ProcessTrack', () => {
     expect(findInPage).not.toContain('truncate')
   })
 
+  it('代码执行行显示代码、输出与失败原因，并计入完成汇总', () => {
+    const html = renderToStaticMarkup(
+      <ProcessTrack
+        steps={liveStepsFromPersisted([
+          {
+            kind: 'code',
+            execution: { language: 'python', code: 'print(6765)', output: '6765' },
+          },
+          {
+            kind: 'code',
+            execution: { language: 'bash', code: 'sleep 999', error: 'execution_time_exceeded' },
+          },
+        ])}
+        status="completed"
+        startedAt={null}
+        durationMs={null}
+        reasoningStarted={false}
+        answerStarted
+      />,
+    )
+
+    expect(html.match(/data-testid="code-step"/g)).toHaveLength(2)
+    expect(html.replace(/<[^>]+>/g, '')).toContain('print(6765)')
+    expect(html).toContain('输出')
+    expect(html).toContain('运行失败（execution_time_exceeded）')
+    expect(html).toContain('已运行 2 段代码')
+  })
+
+  it('代码运行中显示专属状态行，代码未到达时以骨架占位', () => {
+    const html = renderToStaticMarkup(
+      <ProcessTrack
+        steps={[{ kind: 'code', id: 'code-1', status: 'running', execution: { code: '' } }]}
+        status="working"
+        startedAt={1000}
+        reasoningStarted={false}
+        answerStarted={false}
+      />,
+    )
+
+    expect(html).toContain('正在运行代码')
+    expect(html).toContain('hc-search-skeleton')
+  })
+
+  it('读取失败的网页显示失败说明与原因，并单独汇总', () => {
+    const html = renderToStaticMarkup(
+      <ProcessTrack
+        steps={liveStepsFromPersisted([
+          {
+            kind: 'search',
+            action: { type: 'open_page', url: 'https://example.com/a', error: 'paywall' },
+          },
+          {
+            kind: 'search',
+            action: { type: 'open_page', url: 'https://example.com/b', error: 'error' },
+          },
+        ])}
+        status="completed"
+        startedAt={null}
+        durationMs={null}
+        reasoningStarted={false}
+        answerStarted
+      />,
+    )
+
+    expect(html).toContain('无法读取')
+    expect(html).toContain('（paywall）')
+    expect(html).not.toContain('（error）')
+    expect(html).toContain('2 个页面无法读取')
+    expect(html).not.toContain('次搜索失败')
+  })
+
   it('停止态只显示停止文案，不追加完成页脚', () => {
     const html = renderToStaticMarkup(
       <ProcessTrack

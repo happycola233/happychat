@@ -3,7 +3,9 @@ import {
   migrateDefaultParamsFromAnthropic,
   migrateDefaultParamsToAnthropic,
   migrateHardParamsFromAnthropic,
+  migrateHardParamsFromGemini,
   migrateHardParamsToAnthropic,
+  migrateHardParamsToGemini,
   modelKindForProviderProtocol,
 } from './modelProtocolMigration'
 
@@ -97,5 +99,61 @@ describe('modelProtocolMigration', () => {
       max_output_tokens: 4096,
     })
     expect(migrateDefaultParamsFromAnthropic(edited, false)).toEqual({ max_output_tokens: 8192 })
+  })
+
+  it('Gemini 协议固定使用 gemini 类型，离开时回到 Responses', () => {
+    expect(modelKindForProviderProtocol('responses', 'gemini')).toBe('gemini')
+    expect(modelKindForProviderProtocol('anthropic', 'gemini')).toBe('gemini')
+    expect(modelKindForProviderProtocol('gemini', 'openai')).toBe('responses')
+  })
+
+  it('迁移到 Gemini 时移除其他协议的专属字段与服务端工具，补齐默认工具并保留自定义项', () => {
+    const custom = { type: 'function', name: 'lookup' }
+    const migrated = JSON.parse(
+      migrateHardParamsToGemini(
+        JSON.stringify({
+          thinking: { type: 'adaptive' },
+          cache_control: { type: 'ephemeral' },
+          max_tokens: 4096,
+          reasoning: { summary: 'auto' },
+          store: false,
+          custom_field: 1,
+          tools: [
+            { type: 'web_search_20260318', name: 'web_search' },
+            { type: 'code_execution_20260521', name: 'code_execution' },
+            { type: 'web_search' },
+            { type: 'url_context' },
+            custom,
+          ],
+        }),
+      ),
+    )
+    expect(migrated).toEqual({
+      generation_config: { thinking_summaries: 'auto' },
+      custom_field: 1,
+      tools: [
+        { type: 'google_search' },
+        { type: 'code_execution' },
+        { type: 'url_context' },
+        custom,
+      ],
+    })
+  })
+
+  it('离开 Gemini 时移除 generation_config 与 Gemini 工具', () => {
+    const custom = { type: 'function', name: 'lookup' }
+    expect(
+      JSON.parse(
+        migrateHardParamsFromGemini(
+          JSON.stringify({
+            generation_config: { thinking_summaries: 'auto' },
+            tools: [{ type: 'google_search' }, { type: 'code_execution' }, custom],
+          }),
+        ),
+      ),
+    ).toEqual({ tools: [custom] })
+    expect(migrateHardParamsFromGemini(JSON.stringify({ tools: [{ type: 'url_context' }] }))).toBe(
+      '',
+    )
   })
 })

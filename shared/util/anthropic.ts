@@ -52,6 +52,17 @@ function matchesModel(modelId: string, baseId: string): boolean {
 function knownAnthropicProfile(modelId: string): AnthropicModelProfile | null {
   const opus55 = matchesModel(modelId, 'claude-opus-5-5')
   const sonnet55 = matchesModel(modelId, 'claude-sonnet-5-5')
+  if (matchesModel(modelId, 'claude-haiku-5-5')) {
+    // 默认开启自适应思考；disabled 只在 effort ≤ high 时接受，关闭思考时本站不下发 effort。
+    return {
+      preferredThinkingType: 'adaptive',
+      effortValues: FULL_EFFORTS,
+      thinkingDefaultsOn: true,
+      canDisableThinking: true,
+      defaultEffort: 'medium',
+      rejectsNonDefaultSampling: true,
+    }
+  }
   const generationFiveAlwaysThinking =
     opus55 ||
     sonnet55 ||

@@ -178,7 +178,16 @@ function webSearchActionFromRecord(record: Record<string, unknown>): SearchActio
       ...(sources.length ? { sources } : {}),
     }
   }
-  if (type === 'open_page') return url ? { type, url } : { type }
+  if (type === 'open_page') {
+    // 原生协议的读取网页会带上读取结果（标题）或失败的错误码。
+    const sources = normalizeSources(record.sources)
+    return {
+      type,
+      ...(url ? { url } : {}),
+      ...(error ? { error } : {}),
+      ...(sources.length ? { sources } : {}),
+    }
+  }
   return {
     type,
     ...(url ? { url } : {}),

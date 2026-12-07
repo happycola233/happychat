@@ -11,6 +11,12 @@ import {
   anthropicModelProfile,
   anthropicReasoningEffortOptions,
 } from '@shared/util/anthropic'
+import {
+  geminiDefaultReasoningEffort,
+  geminiModelProfile,
+  geminiReasoningEffortOptions,
+} from '@shared/util/gemini'
+import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
 import type { AdminModelDTO } from '@shared/types/api'
 import type {
   ModelCapabilities,
@@ -44,7 +50,9 @@ import {
   migrateDefaultParamsFromAnthropic,
   migrateDefaultParamsToAnthropic,
   migrateHardParamsFromAnthropic,
+  migrateHardParamsFromGemini,
   migrateHardParamsToAnthropic,
+  migrateHardParamsToGemini,
   modelKindForProviderProtocol,
 } from './modelProtocolMigration'
 import { TagsInput } from './TagsInput'
@@ -85,6 +93,7 @@ const MODEL_INPUT_EXAMPLES: Record<ModelKind, { modelId: string; displayName: st
   responses: { modelId: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol' },
   chat: { modelId: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' },
   anthropic: { modelId: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' },
+  gemini: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
   image: { modelId: 'gpt-image-2.6-flare', displayName: 'GPT Image 2.6 Flare' },
 }
 
@@ -306,23 +315,31 @@ function ModelEditorForm({
       : null,
   )
   const autoFilledAnthropicMaxOutputTokensRef = useRef(false)
-  const lastAppliedAnthropicModelIdRef = useRef(
-    model?.kind === 'anthropic' ? model.modelId.trim() : '',
+  /** 原生协议的思考档位随型号而变；记录上次套用预设的型号，避免失焦时重复覆盖。 */
+  const lastAppliedNativeModelIdRef = useRef(
+    model?.kind === 'anthropic' || model?.kind === 'gemini' ? model.modelId.trim() : '',
   )
   // 模型协议由线路的供应商决定；供应商列表加载前按已保存模型的类型推断。
   const routeProtocol = routesProtocol(routeDrafts, providers ?? [])
   const selectedProviderProtocol =
     routeProtocol.protocol ??
-    (model && !providers ? (model.kind === 'anthropic' ? 'anthropic' : 'openai') : undefined)
+    (model && !providers ? providerProtocolOfModelKind(model.kind) : undefined)
   const modelInputExample = selectedProviderProtocol ? MODEL_INPUT_EXAMPLES[kind] : null
   const activeAnthropicProfile =
     kind === 'anthropic'
       ? anthropicModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.anthropic.modelId)
       : null
+  /** 始终思考的原生型号不能关闭思考能力。 */
+  const reasoningLocked =
+    kind === 'anthropic'
+      ? !activeAnthropicProfile?.canDisableThinking
+      : kind === 'gemini' &&
+        !geminiModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.gemini.modelId)
+          .canDisableThinking
 
   const applyAnthropicPreset = (targetModelId: string, migrateExisting: boolean) => {
     const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.anthropic.modelId
-    lastAppliedAnthropicModelIdRef.current = presetModelId
+    lastAppliedNativeModelIdRef.current = presetModelId
     const profile = anthropicModelProfile(presetModelId)
     const effortDrafts = anthropicReasoningEffortOptions(profile).map((option) =>
       createReasoningEffortDraft(option),
@@ -363,6 +380,30 @@ function ModelEditorForm({
     })
   }
 
+  /** Gemini 的思考档位按型号预置；工具与思考摘要模板与型号无关，只在切换协议时迁移。 */
+  const applyGeminiPreset = (targetModelId: string, migrateExisting: boolean) => {
+    const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.gemini.modelId
+    lastAppliedNativeModelIdRef.current = presetModelId
+    const profile = geminiModelProfile(presetModelId)
+    const effortDrafts = geminiReasoningEffortOptions(profile).map((option) =>
+      createReasoningEffortDraft(option),
+    )
+    setReasoningEffortDrafts(effortDrafts)
+    const defaultEffortValue = geminiDefaultReasoningEffort(profile)
+    const defaultEffort = effortDrafts.find((draft) => draft.value === defaultEffortValue)
+    setDefaultEffortDraftId(defaultEffort?.draftId ?? null)
+    setCaps((current) => ({
+      ...current,
+      vision: true,
+      file_input: true,
+      web_search: true,
+      x_search: false,
+      reasoning: true,
+    }))
+    setReplayProviderContext(true)
+    if (migrateExisting) setHardParamsText(migrateHardParamsToGemini)
+  }
+
   const changeKind = (nextKind: ModelKind) => {
     if (kind === 'anthropic' && nextKind !== 'anthropic') {
       managedAnthropicHardParamsPresetRef.current = null
@@ -375,6 +416,11 @@ function ModelEditorForm({
       setReasoningEffortDrafts(createManualModelReasoningEffortDrafts())
       setDefaultEffortDraftId(null)
     }
+    if (kind === 'gemini' && nextKind !== 'gemini') {
+      setHardParamsText(migrateHardParamsFromGemini)
+      setReasoningEffortDrafts(createManualModelReasoningEffortDrafts())
+      setDefaultEffortDraftId(null)
+    }
     if (nextKind === 'chat') {
       setCaps((current) => ({ ...current, web_search: false, x_search: false }))
       setDefaultWebSearch(false)
@@ -382,6 +428,7 @@ function ModelEditorForm({
     }
     setKind(nextKind)
     if (nextKind === 'anthropic') applyAnthropicPreset(modelId.trim(), true)
+    if (nextKind === 'gemini') applyGeminiPreset(modelId.trim(), true)
   }
 
   // 线路决定协议：首条线路换成另一种协议的供应商时，沿用原有的跨协议参数迁移。
@@ -448,7 +495,7 @@ function ModelEditorForm({
 
       const capabilities = normalizeModelCapabilitiesForKind(kind, {
         ...caps,
-        x_search: kind === 'anthropic' ? false : caps.x_search,
+        x_search: kind === 'anthropic' || kind === 'gemini' ? false : caps.x_search,
         image_generation: kind === 'image',
       })
       const shared = {
@@ -512,14 +559,7 @@ function ModelEditorForm({
 
   const toggleCap = (k: keyof ModelCapabilities) => {
     const enabled = !caps[k]
-    if (
-      kind === 'anthropic' &&
-      k === 'reasoning' &&
-      !enabled &&
-      !activeAnthropicProfile?.canDisableThinking
-    ) {
-      return
-    }
+    if (k === 'reasoning' && !enabled && reasoningLocked) return
     setCaps((current) => ({ ...current, [k]: enabled }))
   }
 
@@ -700,10 +740,11 @@ function ModelEditorForm({
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
                   onBlur={() => {
-                    if (kind !== 'anthropic') return
-                    const targetModelId = modelId.trim() || MODEL_INPUT_EXAMPLES.anthropic.modelId
-                    if (targetModelId === lastAppliedAnthropicModelIdRef.current) return
-                    applyAnthropicPreset(targetModelId, false)
+                    if (kind !== 'anthropic' && kind !== 'gemini') return
+                    const targetModelId = modelId.trim() || MODEL_INPUT_EXAMPLES[kind].modelId
+                    if (targetModelId === lastAppliedNativeModelIdRef.current) return
+                    if (kind === 'anthropic') applyAnthropicPreset(targetModelId, false)
+                    else applyGeminiPreset(targetModelId, false)
                   }}
                   placeholder={modelInputExample?.modelId ?? MODEL_INPUT_EXAMPLES.responses.modelId}
                 />
@@ -744,6 +785,18 @@ function ModelEditorForm({
                 <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                   模型类型由线路供应商的协议自动确定，请求发送至{' '}
                   <code className="font-mono">/v1/messages</code>。
+                </p>
+              </div>
+            )}
+
+            {selectedProviderProtocol === 'gemini' && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-3 dark:border-neutral-700 dark:bg-neutral-800/60">
+                <p className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
+                  Gemini Interactions API
+                </p>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  模型类型由线路供应商的协议自动确定，请求发送至{' '}
+                  <code className="font-mono">/v1beta/interactions</code>。
                 </p>
               </div>
             )}
@@ -850,19 +903,14 @@ function ModelEditorForm({
               {EDITABLE_CAP_KEYS.filter(
                 (key) =>
                   !(kind === 'chat' && (key === 'web_search' || key === 'x_search')) &&
-                  !(kind === 'anthropic' && key === 'x_search'),
+                  !((kind === 'anthropic' || kind === 'gemini') && key === 'x_search'),
               ).map((key) => (
                 <label key={key} className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-neutral-600 dark:text-neutral-300">{CAP_LABELS[key]}</span>
                   <Toggle
                     checked={caps[key]}
                     onChange={() => toggleCap(key)}
-                    disabled={
-                      kind === 'anthropic' &&
-                      key === 'reasoning' &&
-                      caps.reasoning &&
-                      !activeAnthropicProfile?.canDisableThinking
-                    }
+                    disabled={key === 'reasoning' && caps.reasoning && reasoningLocked}
                   />
                 </label>
               ))}
@@ -877,12 +925,16 @@ function ModelEditorForm({
               />
             )}
 
-            {(kind === 'anthropic' || (kind === 'responses' && caps.reasoning)) && (
+            {(kind === 'anthropic' ||
+              kind === 'gemini' ||
+              (kind === 'responses' && caps.reasoning)) && (
               <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
                 <ToggleRow
                   label="回传提供商私有上下文"
                   description={
-                    kind === 'anthropic' ? (
+                    kind === 'gemini' ? (
+                      '开启后，服务端会私密保存并原样回传模型生成的全部 steps（含思考签名、搜索与代码执行记录）；这些内容不会发送到浏览器或分享快照。关闭后多轮对话只回传可见文字，思考与工具上下文不再延续。'
+                    ) : kind === 'anthropic' ? (
                       <>
                         开启后，服务端会私密保存并原样回传完整 assistant blocks（含 thinking
                         签名、redacted_thinking、搜索密文与引用索引）；这些字段不会发送到浏览器或分享快照。联网搜索也依赖这些上下文，而不只是在思考开启时使用。
@@ -907,7 +959,7 @@ function ModelEditorForm({
               />
             )}
 
-            {kind !== 'chat' && kind !== 'anthropic' && caps.x_search && (
+            {kind !== 'chat' && kind !== 'anthropic' && kind !== 'gemini' && caps.x_search && (
               <ToggleRow
                 label="默认开启 X 搜索"
                 description="xAI Grok 专有的 X（原 Twitter）站内检索工具，与联网搜索相互独立、可同时开启。"
@@ -1112,7 +1164,9 @@ function ModelEditorForm({
                 placeholder={
                   kind === 'anthropic'
                     ? '例如 {"thinking":{"type":"adaptive"}}'
-                    : '例如 {"reasoning":{"summary":"auto"}}'
+                    : kind === 'gemini'
+                      ? '例如 {"generation_config":{"thinking_summaries":"auto"}}'
+                      : '例如 {"reasoning":{"summary":"auto"}}'
                 }
                 spellCheck={false}
               />
@@ -1151,13 +1205,32 @@ function ModelEditorForm({
                 <code className="font-mono">tools</code> 中的原生联网模板必须显式包含官方带版本的
                 type（默认 <code className="font-mono">{ANTHROPIC_WEB_SEARCH_TOOL_TYPE}</code>）与{' '}
                 <code className="font-mono">name: web_search</code>
-                。联网开关只决定是否保留这条模板；
+                。联网开关只决定是否保留联网搜索与网页抓取（
+                <code className="font-mono">web_fetch_*</code>）模板；
                 删除模板后，即使打开联网也不会暗中补回。日期后缀是官方固定的工具协议版本，不是失效日期；默认不设置{' '}
                 <code className="font-mono">max_uses</code>
                 ，不人为限制单次搜索次数。默认使用{' '}
                 <code className="font-mono">allowed_callers: ["direct"]</code>
-                ，直接搜索并返回完整结果；可按需调整调用方式以启用动态过滤。其他自定义工具原样保留。
+                ，直接搜索并返回完整结果；可按需调整调用方式以启用动态过滤，或改为{' '}
+                <code className="font-mono">allowed_callers: ["code_execution_20260521"]</code>{' '}
+                并添加 <code className="font-mono">code_execution_20260521</code>{' '}
+                工具，让模型在代码中批量搜索、抓取与计算。代码执行等其他工具始终原样下发。
               </p>
+            ) : kind === 'gemini' ? (
+              <div className="space-y-1 text-xs leading-5 text-neutral-400">
+                <p>
+                  思考档位映射为 <code className="font-mono">generation_config.thinking_level</code>
+                  ；<code className="font-mono">thinking_summaries: auto</code>{' '}
+                  让思考过程以摘要形式显示。
+                </p>
+                <p>
+                  <code className="font-mono">tools</code> 中的{' '}
+                  <code className="font-mono">google_search</code> 与{' '}
+                  <code className="font-mono">url_context</code> 随联网开关整体保留或移除；
+                  <code className="font-mono">code_execution</code>{' '}
+                  等其他工具始终原样下发。删除模板后，即使打开联网也不会暗中补回。
+                </p>
+              </div>
             ) : kind === 'chat' ? (
               <p className="text-xs leading-5 text-neutral-400">
                 Chat Completions 不提供站内的联网搜索或 X

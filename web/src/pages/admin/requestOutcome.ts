@@ -49,6 +49,7 @@ const TERMINAL_REASON_LABELS: Record<string, string> = {
   internal_server_error: '上游内部错误',
   api_error: '上游 API 错误',
   pause_turn_limit: 'Anthropic 连续暂停次数过多',
+  continuation_limit: 'Gemini 长输出续跑次数过多',
   request_too_large: '请求体过大',
 }
 

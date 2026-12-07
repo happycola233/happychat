@@ -2,6 +2,7 @@ import type { MessageDTO } from '@shared/types/api'
 import type { ExportOptions } from '@shared/schemas/export'
 import {
   attachmentDisplayName,
+  codeExecutionText,
   attachmentRefsOf,
   dedupeCitations,
   exportProcessSteps,
@@ -61,7 +62,9 @@ function renderMessage(m: MessageDTO, source: ExportSource, options: ExportOptio
             ? `💬 ${step.text}`
             : step.kind === 'search'
               ? `🔎 ${searchLineOf(step.action)}`
-              : step.text
+              : step.kind === 'code'
+                ? codeExecutionText(step.execution)
+                : step.text
         for (const line of text.replace(/\r\n/g, '\n').trim().split('\n')) {
           if (line.trim()) lines.push(`  │ ${line}`)
         }

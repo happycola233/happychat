@@ -53,6 +53,13 @@ const SPECIFIC_ERROR_IDS: Partial<Record<RunErrorKind, readonly string[]>> = {
     'invalid_prompt',
     'bio_policy',
     'misalignment_policy_violation',
+    // Gemini Interactions 的生成拦截码。
+    'safety',
+    'recitation',
+    'prohibited_content',
+    'spii',
+    'blocklist',
+    'content_blocked',
   ],
   // OpenAI 的余额/支出上限会以 HTTP 429 返回，必须先于限流判定。
   billing: [
@@ -64,11 +71,25 @@ const SPECIFIC_ERROR_IDS: Partial<Record<RunErrorKind, readonly string[]>> = {
     'organization_spend_limit_exceeded',
     'project_spend_limit_exceeded',
     'organization_usage_limit_exceeded',
+    'payment_required',
   ],
-  auth: ['authentication_error', 'permission_error', 'invalid_api_key'],
+  auth: [
+    'authentication_error',
+    'permission_error',
+    'invalid_api_key',
+    'authentication',
+    'permission_denied',
+  ],
   not_found: ['not_found_error', 'model_not_found'],
   rate_limited: ['rate_limit_error', 'rate_limit_exceeded', 'too_many_requests', 'slow_down'],
-  timeout: ['first_output_timeout', 'stream_idle_timeout', 'timeout_error', 'request_timeout'],
+  timeout: [
+    'first_output_timeout',
+    'stream_idle_timeout',
+    'timeout_error',
+    'request_timeout',
+    'deadline_exceeded',
+    'gateway_timeout',
+  ],
   network: ['network_error', 'incomplete_stream', 'upstream_http2_stream_error'],
   overloaded: [
     'overloaded_error',
@@ -90,12 +111,13 @@ const SPECIFIC_ERROR_IDS: Partial<Record<RunErrorKind, readonly string[]>> = {
     'unsupported_parameter',
     'unsupported_value',
     'missing_required_parameter',
+    'parameter_unknown',
   ],
 }
 
 /** 笼统的协议 type 只在 HTTP 状态也无法说明原因时使用，例如 413 + invalid_request_error。 */
 const GENERIC_ERROR_IDS: Partial<Record<RunErrorKind, readonly string[]>> = {
-  invalid_request: ['invalid_request_error'],
+  invalid_request: ['invalid_request_error', 'invalid_request'],
   server_error: ['server_error', 'internal_server_error', 'api_error'],
 }
 

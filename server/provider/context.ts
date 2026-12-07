@@ -15,6 +15,8 @@ export interface PathMessage {
   reasoningItems?: unknown[]
   /** 来源门控通过后的 Anthropic assistant 原始 content blocks。 */
   anthropicContent?: Record<string, unknown>[]
+  /** 来源门控通过后的 Gemini Interactions 模型侧原始 steps（含思考签名与工具调用）。 */
+  geminiSteps?: Record<string, unknown>[]
 }
 
 export interface ResolvedAttachment {

@@ -199,11 +199,16 @@ function fileExtension(filename: string): string {
   return dot > 0 ? filename.slice(dot).toLowerCase() : ''
 }
 
-/** Messages 的 document block 只接受 PDF 或纯文本；Office 文件须先转换。 */
+/** 文件只能以 PDF 或纯文本映射为原生内容的协议；Office 文件须先转换为 PDF。 */
+export function requiresNativeDocumentFormat(modelKind: ModelKind | undefined): boolean {
+  return modelKind === 'anthropic' || modelKind === 'gemini'
+}
+
+/** Anthropic document block 与 Gemini document/text 内容只接受 PDF 或纯文本。 */
 export function isSupportedFileInputMime(mime: string | null, modelKind?: ModelKind): boolean {
   return (
     mime !== null &&
-    (modelKind !== 'anthropic' ||
+    (!requiresNativeDocumentFormat(modelKind) ||
       mime === 'application/pdf' ||
       (mime.startsWith('text/') && mime !== 'text/rtf'))
   )

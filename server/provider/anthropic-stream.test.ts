@@ -113,29 +113,28 @@ describe('AnthropicStreamAccumulator', () => {
       expect.arrayContaining([
         { type: 'thinking', index: 0, delta: '推理摘要' },
         { type: 'tool_call_start', index: 1 },
-        { type: 'web_search_start', index: 1, id: 'srv_1' },
+        { type: 'search_start', id: 'srv_1', action: { type: 'search' } },
         {
-          type: 'web_search_input',
-          index: 1,
+          type: 'search_update',
           id: 'srv_1',
-          input: { query: 'Anthropic API' },
+          action: { type: 'search', queries: ['Anthropic API'] },
         },
         {
-          type: 'web_search_result',
-          index: 2,
-          toolUseId: 'srv_1',
-          sources: [{ url: 'https://example.com/' }],
+          type: 'search_done',
+          id: 'srv_1',
+          patch: { sources: [{ url: 'https://example.com/' }] },
+          fallback: { type: 'search' },
         },
         { type: 'text', index: 3, delta: '答案' },
       ]),
     )
     expect(
       effects.filter(
-        (effect) => effect.type === 'tool_call_start' || effect.type === 'web_search_start',
+        (effect) => effect.type === 'tool_call_start' || effect.type === 'search_start',
       ),
     ).toEqual([
       { type: 'tool_call_start', index: 1 },
-      { type: 'web_search_start', index: 1, id: 'srv_1' },
+      { type: 'search_start', id: 'srv_1', action: { type: 'search' } },
     ])
     expect(effects.find((effect) => effect.type === 'citation')).toMatchObject({
       index: 3,
@@ -236,32 +235,146 @@ describe('AnthropicStreamAccumulator', () => {
   })
 
   it.each([
-    ['web_search_tool_result', 'web_search_result', 'max_uses_exceeded'],
-    ['code_execution_tool_result', 'code_execution_error', 'too_many_requests'],
+    ['web_search_tool_result', 'search_done', 'max_uses_exceeded'],
+    ['web_fetch_tool_result', 'search_done', 'url_not_accessible'],
+    ['code_execution_tool_result', 'code_done', 'too_many_requests'],
   ])('从 HTTP 200 的 %s 提取业务错误码', (blockType, effectType, errorCode) => {
     const accumulator = new AnthropicStreamAccumulator()
-    expect(
-      accumulator.accept(
+    const [effect] = accumulator.accept(
+      event('content_block_start', {
+        index: 0,
+        content_block: {
+          type: blockType,
+          tool_use_id: 'srv_failed',
+          content: {
+            type: `${blockType}_error`,
+            error_code: errorCode,
+          },
+        },
+      }),
+    )
+    expect(effect).toMatchObject({ type: effectType, id: 'srv_failed' })
+    expect(effect).toMatchObject({ patch: { error: errorCode } })
+  })
+
+  it('网页抓取以读取网页呈现，结果带标题供文档引用还原网址', () => {
+    const accumulator = new AnthropicStreamAccumulator()
+    const effects = [
+      ...accumulator.accept(
         event('content_block_start', {
           index: 0,
+          content_block: { type: 'server_tool_use', id: 'srv_fetch', name: 'web_fetch', input: {} },
+        }),
+      ),
+      ...accumulator.accept(
+        event('content_block_delta', {
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: '{"url":"https://example.com/a"}' },
+        }),
+      ),
+      ...accumulator.accept(event('content_block_stop', { index: 0 })),
+      ...accumulator.accept(
+        event('content_block_start', {
+          index: 1,
           content_block: {
-            type: blockType,
-            tool_use_id: 'srv_failed',
+            type: 'web_fetch_tool_result',
+            tool_use_id: 'srv_fetch',
             content: {
-              type: `${blockType}_error`,
-              error_code: errorCode,
+              type: 'web_fetch_result',
+              url: 'https://example.com/a',
+              content: { type: 'document', title: 'Example A', source: { type: 'text' } },
             },
           },
         }),
       ),
-    ).toEqual([
+    ]
+    expect(effects).toEqual([
+      { type: 'tool_call_start', index: 0 },
+      { type: 'search_start', id: 'srv_fetch', action: { type: 'open_page' } },
       {
-        type: effectType,
-        index: 0,
-        toolUseId: 'srv_failed',
-        errorCode,
+        type: 'search_update',
+        id: 'srv_fetch',
+        action: { type: 'open_page', url: 'https://example.com/a' },
+      },
+      {
+        type: 'search_done',
+        id: 'srv_fetch',
+        patch: {
+          url: 'https://example.com/a',
+          sources: [{ url: 'https://example.com/a', title: 'Example A' }],
+        },
+        fallback: { type: 'open_page' },
       },
     ])
+  })
+
+  it('代码执行子工具折算为代码与输出；程序化调用的密文 stdout 不展示', () => {
+    const accumulator = new AnthropicStreamAccumulator()
+    const toolUse = (index: number, id: string, name: string, input: Record<string, unknown>) => [
+      ...accumulator.accept(
+        event('content_block_start', {
+          index,
+          content_block: { type: 'server_tool_use', id, name, input },
+        }),
+      ),
+      ...accumulator.accept(event('content_block_stop', { index })),
+    ]
+    const result = (index: number, type: string, id: string, content: Record<string, unknown>) =>
+      accumulator.accept(
+        event('content_block_start', {
+          index,
+          content_block: { type, tool_use_id: id, content },
+        }),
+      )
+
+    const updates = [
+      ...toolUse(0, 'py', 'code_execution', { code: 'print(1)' }),
+      ...toolUse(1, 'sh', 'bash_code_execution', { command: 'ls' }),
+      ...toolUse(2, 'edit', 'text_editor_code_execution', {
+        command: 'str_replace',
+        path: 'a.txt',
+        old_str: 'old',
+        new_str: 'new',
+      }),
+      ...toolUse(3, 'create', 'text_editor_code_execution', {
+        command: 'create',
+        path: 'b.txt',
+        file_text: 'x\ny',
+      }),
+    ].filter((effect) => effect.type === 'code_update')
+    expect(updates).toEqual([
+      { type: 'code_update', id: 'py', execution: { language: 'python', code: 'print(1)' } },
+      { type: 'code_update', id: 'sh', execution: { language: 'bash', code: 'ls' } },
+      {
+        type: 'code_update',
+        id: 'edit',
+        execution: { language: 'diff', code: '--- a.txt\n+++ a.txt\n-old\n+new' },
+      },
+      {
+        type: 'code_update',
+        id: 'create',
+        execution: { language: 'diff', code: '+++ b.txt\n+x\n+y' },
+      },
+    ])
+
+    expect(
+      result(4, 'code_execution_tool_result', 'py', {
+        type: 'encrypted_code_execution_result',
+        encrypted_stdout: 'opaque-stdout',
+        stderr: 'warning\n',
+        return_code: 1,
+        content: [],
+      }),
+    ).toEqual([{ type: 'code_done', id: 'py', patch: { output: 'warning', failed: true } }])
+    expect(
+      result(5, 'bash_code_execution_tool_result', 'sh', {
+        type: 'bash_code_execution_result',
+        stdout: 'a.txt\n',
+        stderr: '',
+        return_code: 0,
+        content: [],
+      }),
+    ).toEqual([{ type: 'code_done', id: 'sh', patch: { output: 'a.txt' } }])
   })
 
   it('把流内 error 归一为带类型和友好文案的 UpstreamError', () => {

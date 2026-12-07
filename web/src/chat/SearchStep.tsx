@@ -49,8 +49,13 @@ export function searchSummaryPhrases(actions: SearchAction[]): string[] {
   if (summary.xSearchCount) phrases.push(`在 X 检索 ${summary.xSearchCount} 次`)
   if (summary.pageCount) phrases.push(`浏览 ${summary.pageCount} 个页面`)
   if (summary.xThreadCount) phrases.push(`读取 ${summary.xThreadCount} 个 X 讨论串`)
-  const failedSearchCount = actions.filter((action) => Boolean(action.error)).length
+  const failedPageCount = actions.filter(
+    (action) => action.type === 'open_page' && Boolean(action.error),
+  ).length
+  const failedSearchCount =
+    actions.filter((action) => Boolean(action.error)).length - failedPageCount
   if (failedSearchCount) phrases.push(`${failedSearchCount} 次搜索失败`)
+  if (failedPageCount) phrases.push(`${failedPageCount} 个页面无法读取`)
   if (phrases.length) return phrases
   // 搜索确实发生过、但上游没回传任何查询词：只陈述发生了检索，不编造计数。
   return [summary.blindSearchCount ? '搜索网页' : '完成检索']
@@ -151,6 +156,14 @@ function PageLink({ url }: { url: string }) {
 const stepTextClass =
   'block min-w-0 [overflow-wrap:anywhere] text-[13px] leading-6 text-neutral-500 dark:text-neutral-400'
 
+const stepErrorClass =
+  'block min-w-0 [overflow-wrap:anywhere] text-[13px] leading-6 text-red-500 dark:text-red-400'
+
+/** 上游错误码附在失败说明后；只标记失败、没有具体原因的通用码不再重复。 */
+function errorDetailOf(code: string): string {
+  return code === 'error' ? '' : `（${code}）`
+}
+
 export function SearchStepContent({ action }: { action: SearchAction | null }) {
   // 进行中：查询词尚未回传，用流动骨架表达检索状态
   if (!action) {
@@ -166,16 +179,20 @@ export function SearchStepContent({ action }: { action: SearchAction | null }) {
   switch (action.type) {
     case 'search':
       if (action.error) {
-        return (
-          <span className="block min-w-0 [overflow-wrap:anywhere] text-[13px] leading-6 text-red-500 dark:text-red-400">
-            搜索失败（{action.error}）
-          </span>
-        )
+        return <span className={stepErrorClass}>搜索失败{errorDetailOf(action.error)}</span>
       }
       if (!queries.length) return <span className={stepTextClass}>检索网页</span>
       return <QueryChips queries={queries} />
 
     case 'open_page':
+      if (action.error) {
+        return (
+          <span className={stepErrorClass}>
+            无法读取 {action.url ? <PageLink url={action.url} /> : '网页'}
+            {errorDetailOf(action.error)}
+          </span>
+        )
+      }
       return (
         <span className={stepTextClass}>
           阅读 {action.url ? <PageLink url={action.url} /> : '网页'}

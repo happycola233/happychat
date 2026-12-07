@@ -1,6 +1,6 @@
 import type { ProviderProtocol } from '@shared/types/domain'
 import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
-import { joinAnthropicUrl, joinBaseUrl } from '@shared/util/url'
+import { joinAnthropicUrl, joinBaseUrl, joinGeminiUrl } from '@shared/util/url'
 import type { providers } from '../db/schema'
 import { type ChatStreamEvent, parseChatStream } from './chat'
 import { UpstreamError, networkError, toUpstreamError } from './errors'
@@ -20,9 +20,18 @@ export interface UpstreamModel {
   max_tokens?: number
 }
 
+/** Gemini Models API 的目录条目（只列出本站用到的字段）。 */
+interface GeminiCatalogModel {
+  name?: string
+  displayName?: string
+  inputTokenLimit?: number
+  outputTokenLimit?: number
+  supportedGenerationMethods?: string[]
+}
+
 /**
- * 集中封装的上游客户端：OpenAI 兼容与 Anthropic Provider 的请求都经此类，
- * 不在各处散落 fetch。两种协议分别通过对应 URL helper 兼容根地址和已含版本路径的网关。
+ * 集中封装的上游客户端：OpenAI 兼容、Anthropic 与 Gemini Provider 的请求都经此类，
+ * 不在各处散落 fetch。各协议分别通过对应 URL helper 兼容根地址和已含版本路径的网关。
  */
 export class ProviderClient {
   constructor(
@@ -45,9 +54,14 @@ export class ProviderClient {
     return buildProviderHeaders('anthropic', this.apiKey, this.extraHeaders, json)
   }
 
+  private geminiHeaders(json = false): Record<string, string> {
+    return buildProviderHeaders('gemini', this.apiKey, this.extraHeaders, json)
+  }
+
   /** GET /models —— 拉取上游可用模型列表。 */
   async listModels(): Promise<UpstreamModel[]> {
     if (this.protocol === 'anthropic') return this.listAnthropicModels()
+    if (this.protocol === 'gemini') return this.listGeminiModels()
     let res: Response
     try {
       res = await fetch(this.endpoint('/models'), { headers: this.authHeaders() })
@@ -83,6 +97,44 @@ export class ProviderClient {
       if (!page.has_more) return models
       if (!page.last_id) throw new Error('Anthropic Models 分页响应缺少 last_id')
       afterId = page.last_id
+    }
+  }
+
+  /** Gemini 目录按 pageToken 分页；只保留能生成文本的模型，嵌入、语音等模型不进入同步。 */
+  private async listGeminiModels(): Promise<UpstreamModel[]> {
+    const models: UpstreamModel[] = []
+    let pageToken: string | null = null
+    for (;;) {
+      const url = new URL(joinGeminiUrl(this.baseUrl, '/models'))
+      url.searchParams.set('pageSize', '1000')
+      if (pageToken) url.searchParams.set('pageToken', pageToken)
+
+      let res: Response
+      try {
+        res = await fetch(url, { headers: this.geminiHeaders() })
+      } catch (e) {
+        throw e instanceof UpstreamError ? e : networkError(e)
+      }
+      if (!res.ok) throw await toUpstreamError(res)
+      const page = (await res.json()) as { models?: GeminiCatalogModel[]; nextPageToken?: string }
+      for (const model of page.models ?? []) {
+        const id = model.name?.replace(/^models\//, '')
+        if (!id) continue
+        if (
+          model.supportedGenerationMethods &&
+          !model.supportedGenerationMethods.includes('generateContent')
+        ) {
+          continue
+        }
+        models.push({
+          id,
+          ...(model.displayName ? { display_name: model.displayName } : {}),
+          ...(model.inputTokenLimit ? { max_input_tokens: model.inputTokenLimit } : {}),
+          ...(model.outputTokenLimit ? { max_tokens: model.outputTokenLimit } : {}),
+        })
+      }
+      if (!page.nextPageToken) return models
+      pageToken = page.nextPageToken
     }
   }
 
@@ -186,6 +238,40 @@ export class ProviderClient {
     signal?: AbortSignal,
   ): AsyncGenerator<StreamEvent> {
     const res = await this.postAnthropicMessage({ ...body, stream: true }, signal)
+    if (!res.ok) throw await toUpstreamError(res)
+    if (!res.body) throw new UpstreamError({ message: '上游未返回流式响应', status: res.status })
+    try {
+      yield* parseSSEStream(res.body)
+    } catch (error) {
+      throw error instanceof UpstreamError ? error : networkError(error, 'response')
+    }
+  }
+
+  private async postGeminiInteraction(body: unknown, signal?: AbortSignal): Promise<Response> {
+    return this.post(
+      joinGeminiUrl(this.baseUrl, '/interactions'),
+      this.geminiHeaders(true),
+      body,
+      signal,
+    )
+  }
+
+  /** POST /v1beta/interactions（非流式）：用于标题生成等短任务。 */
+  async createGeminiInteraction(
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const res = await this.postGeminiInteraction({ ...body, stream: false }, signal)
+    if (!res.ok) throw await toUpstreamError(res)
+    return res.json()
+  }
+
+  /** POST /v1beta/interactions（流式）：返回 Interactions 原生 SSE 事件。 */
+  async *createGeminiInteractionStream(
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): AsyncGenerator<StreamEvent> {
+    const res = await this.postGeminiInteraction({ ...body, stream: true }, signal)
     if (!res.ok) throw await toUpstreamError(res)
     if (!res.body) throw new UpstreamError({ message: '上游未返回流式响应', status: res.status })
     try {

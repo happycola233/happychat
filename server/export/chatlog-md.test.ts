@@ -152,6 +152,34 @@ describe('chatlog-md/2 构建器', () => {
     expect(text).toContain('--\\u003e')
   })
 
+  it('代码执行写为 x-code_execution 扩展块，代码用足够长的围栏包住', () => {
+    const execution = {
+      language: 'python',
+      code: 'print("```")',
+      output: '```',
+      failed: true,
+      error: 'execution_time_exceeded',
+    }
+    const text = buildChatlogMd(
+      source([message({ processSteps: [{ kind: 'code', execution }] })]),
+      options,
+    )
+    expect(text).toContain('<!-- @part x-code_execution -->')
+    expect(text).toContain('````python\nprint("```")\n````')
+    expect(metadata(text)).toContainEqual({
+      language: 'python',
+      output: '```',
+      failed: true,
+      error: 'execution_time_exceeded',
+    })
+    expect(
+      buildChatlogMd(source([message({ processSteps: [{ kind: 'code', execution }] })]), {
+        ...options,
+        includeReasoning: false,
+      }),
+    ).not.toContain('x-code_execution')
+  })
+
   it('按原序保留所有过程，思考与搜索开关独立', () => {
     const data = source([
       message({

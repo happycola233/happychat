@@ -271,4 +271,34 @@ describe('inferModelDefaults', () => {
       display: 'summarized',
     })
   })
+
+  it('为 Gemini Interactions 生成按型号的思考档位与三种默认工具', () => {
+    const hydrogen = inferModelDefaults('gemini-4-hydrogen', 'gemini')
+    expect(hydrogen).toMatchObject({
+      kind: 'gemini',
+      capabilities: { web_search: true, x_search: false, reasoning: true, vision: true },
+      defaultEffort: 'high',
+      defaultParams: {},
+      replayProviderContext: true,
+      hardParams: {
+        generation_config: { thinking_summaries: 'auto' },
+        tools: [{ type: 'google_search' }, { type: 'url_context' }, { type: 'code_execution' }],
+      },
+    })
+    expect(hydrogen.allowedEfforts.map((option) => option.value)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ])
+
+    const flashLite = inferModelDefaults('gemini-2.5-flash-lite', 'gemini')
+    expect(flashLite.defaultEffort).toBe('none')
+    expect(flashLite.allowedEfforts.map((option) => option.value)).toEqual([
+      'none',
+      'low',
+      'medium',
+      'high',
+    ])
+  })
 })

@@ -9,6 +9,12 @@ import type {
   ReasoningEffortOption,
 } from '@shared/types/domain'
 import {
+  createGeminiDefaultHardParams,
+  geminiDefaultReasoningEffort,
+  geminiModelProfile,
+  geminiReasoningEffortOptions,
+} from '@shared/util/gemini'
+import {
   anthropicDefaultReasoningEffort,
   anthropicDefaultMaxOutputTokens,
   anthropicModelProfile,
@@ -71,6 +77,31 @@ export function inferModelDefaults(
       defaultWebSearch: false,
       defaultXSearch: false,
       // thinking 签名、redacted_thinking 与搜索密文必须原样回传才能继续多轮上下文。
+      replayProviderContext: true,
+    }
+  }
+
+  if (protocol === 'gemini') {
+    const profile = geminiModelProfile(modelId)
+    return {
+      kind: 'gemini',
+      capabilities: {
+        vision: true,
+        file_input: true,
+        web_search: true,
+        x_search: false,
+        image_generation: false,
+        reasoning: true,
+        artifacts: true,
+      },
+      allowedEfforts: geminiReasoningEffortOptions(profile),
+      defaultEffort: geminiDefaultReasoningEffort(profile),
+      // 输出上限沿用上游默认（单段 64K），不在默认参数中暗设。
+      defaultParams: {},
+      hardParams: createGeminiDefaultHardParams(),
+      defaultWebSearch: false,
+      defaultXSearch: false,
+      // 思考签名与工具调用 steps 必须原样回传，无状态多轮才能延续上下文。
       replayProviderContext: true,
     }
   }

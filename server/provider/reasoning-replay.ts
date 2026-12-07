@@ -23,4 +23,15 @@ export interface AnthropicReplayContextV1 {
   content: Record<string, unknown>[]
 }
 
-export type ProviderReplayContext = ReasoningReplayContextV1 | AnthropicReplayContextV1
+/** Gemini 无状态多轮必须原样回传模型侧 steps（thought 签名、工具调用与结果）。 */
+export interface GeminiReplayContextV1 {
+  version: 1
+  protocol: 'gemini_interactions'
+  source: ReasoningReplayContextV1['source']
+  steps: Record<string, unknown>[]
+}
+
+export type ProviderReplayContext =
+  | ReasoningReplayContextV1
+  | AnthropicReplayContextV1
+  | GeminiReplayContextV1

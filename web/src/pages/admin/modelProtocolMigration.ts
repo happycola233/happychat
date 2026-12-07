@@ -1,5 +1,6 @@
 import type { ModelKind, ModelParams, ProviderProtocol } from '@shared/types/domain'
 import { createAnthropicDefaultHardParams } from '@shared/util/anthropic'
+import { createGeminiDefaultHardParams } from '@shared/util/gemini'
 
 function parseHardParams(text: string): Record<string, unknown> | null {
   const trimmed = text.trim()
@@ -24,23 +25,39 @@ function isToolWithType(tool: unknown, types: Set<string>): boolean {
   )
 }
 
-function isAnthropicWebSearchTool(tool: unknown): boolean {
-  if (typeof tool !== 'object' || tool === null || Array.isArray(tool)) return false
-  const candidate = tool as { type?: unknown }
-  return typeof candidate.type === 'string' && candidate.type.startsWith('web_search_')
+function toolTypeOf(tool: unknown): string | null {
+  if (typeof tool !== 'object' || tool === null || Array.isArray(tool)) return null
+  const type = (tool as { type?: unknown }).type
+  return typeof type === 'string' ? type : null
 }
+
+function isAnthropicWebSearchTool(tool: unknown): boolean {
+  return toolTypeOf(tool)?.startsWith('web_search_') ?? false
+}
+
+/** Anthropic 带版本日期的服务端工具（联网搜索、网页抓取、代码执行），只对该协议有效。 */
+function isAnthropicServerTool(tool: unknown): boolean {
+  const type = toolTypeOf(tool)
+  return (
+    type !== null &&
+    ['web_search_', 'web_fetch_', 'code_execution_'].some((prefix) => type.startsWith(prefix))
+  )
+}
+
+const OPENAI_TOOL_TYPES = new Set(['web_search', 'x_search'])
+const GEMINI_TOOL_TYPES = new Set(['google_search', 'url_context', 'code_execution'])
+/** OpenAI Responses 与 Anthropic 专属的顶层字段，跨到其他原生协议时移除。 */
+const OPENAI_ONLY_KEYS = ['reasoning', 'include', 'prompt_cache_key', 'max_output_tokens', 'store']
+const ANTHROPIC_ONLY_KEYS = ['cache_control', 'thinking', 'output_config']
 
 /** 跨到 Anthropic 时只迁移已知协议字段；自定义字段与工具保持可见、原样保留。 */
 export function migrateHardParamsToAnthropic(text: string, modelId: string): string {
   const current = parseHardParams(text)
   if (!current) return text
   const migrated = { ...current }
-  for (const key of ['reasoning', 'include', 'prompt_cache_key', 'max_output_tokens', 'store']) {
-    delete migrated[key]
-  }
-  const openAiToolTypes = new Set(['web_search', 'x_search'])
+  for (const key of OPENAI_ONLY_KEYS) delete migrated[key]
   const retainedTools = Array.isArray(migrated.tools)
-    ? migrated.tools.filter((tool) => !isToolWithType(tool, openAiToolTypes))
+    ? migrated.tools.filter((tool) => !isToolWithType(tool, OPENAI_TOOL_TYPES))
     : []
   delete migrated.tools
   const preset = createAnthropicDefaultHardParams(modelId)
@@ -62,11 +79,49 @@ export function migrateHardParamsFromAnthropic(text: string, nextKind: ModelKind
   const current = parseHardParams(text)
   if (!current) return text
   const migrated = { ...current }
-  for (const key of ['cache_control', 'thinking', 'output_config']) delete migrated[key]
+  for (const key of ANTHROPIC_ONLY_KEYS) delete migrated[key]
   // Chat 同样支持显式 max_tokens，切换协议时不能擅自改成另一个字段。
   if (nextKind !== 'chat') delete migrated.max_tokens
   if (Array.isArray(migrated.tools)) {
-    const remainingTools = migrated.tools.filter((tool) => !isAnthropicWebSearchTool(tool))
+    const remainingTools = migrated.tools.filter((tool) => !isAnthropicServerTool(tool))
+    if (remainingTools.length > 0) migrated.tools = remainingTools
+    else delete migrated.tools
+  }
+  return Object.keys(migrated).length ? JSON.stringify(migrated, null, 2) : ''
+}
+
+/** 跨到 Gemini 时移除其他协议的已知字段与服务端工具，补齐默认的三种 Gemini 工具。 */
+export function migrateHardParamsToGemini(text: string): string {
+  const current = parseHardParams(text)
+  if (!current) return text
+  const migrated = { ...current }
+  for (const key of [...OPENAI_ONLY_KEYS, ...ANTHROPIC_ONLY_KEYS, 'max_tokens']) {
+    delete migrated[key]
+  }
+  const retainedTools = Array.isArray(migrated.tools)
+    ? migrated.tools.filter(
+        (tool) => !isToolWithType(tool, OPENAI_TOOL_TYPES) && !isAnthropicServerTool(tool),
+      )
+    : []
+  delete migrated.tools
+  const preset = createGeminiDefaultHardParams()
+  const presetTools = ((preset.tools as unknown[]) ?? []).filter(
+    (tool) => !retainedTools.some((retained) => toolTypeOf(retained) === toolTypeOf(tool)),
+  )
+  return JSON.stringify(
+    { ...preset, ...migrated, tools: [...presetTools, ...retainedTools] },
+    null,
+    2,
+  )
+}
+
+export function migrateHardParamsFromGemini(text: string): string {
+  const current = parseHardParams(text)
+  if (!current) return text
+  const migrated = { ...current }
+  delete migrated.generation_config
+  if (Array.isArray(migrated.tools)) {
+    const remainingTools = migrated.tools.filter((tool) => !isToolWithType(tool, GEMINI_TOOL_TYPES))
     if (remainingTools.length > 0) migrated.tools = remainingTools
     else delete migrated.tools
   }
@@ -102,6 +157,6 @@ export function modelKindForProviderProtocol(
   currentKind: ModelKind,
   protocol: ProviderProtocol,
 ): ModelKind {
-  if (protocol === 'anthropic') return 'anthropic'
-  return currentKind === 'anthropic' ? 'responses' : currentKind
+  if (protocol === 'anthropic' || protocol === 'gemini') return protocol
+  return currentKind === 'anthropic' || currentKind === 'gemini' ? 'responses' : currentKind
 }

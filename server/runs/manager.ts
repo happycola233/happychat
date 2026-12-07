@@ -11,6 +11,7 @@ import {
 } from '../services/run-timing-snapshot'
 import { runChatEngine } from './chat-engine'
 import { runAnthropicEngine } from './anthropic-engine'
+import { runGeminiEngine } from './gemini-engine'
 import { runEngine } from './engine'
 import { runImageEngine } from './image-run'
 import type { RunTask } from './types'
@@ -36,9 +37,11 @@ class RunManager {
         ? runImageEngine
         : task.model.kind === 'anthropic'
           ? runAnthropicEngine
-          : task.model.kind === 'chat'
-            ? runChatEngine
-            : runEngine
+          : task.model.kind === 'gemini'
+            ? runGeminiEngine
+            : task.model.kind === 'chat'
+              ? runChatEngine
+              : runEngine
     void engine({ ...task, abortController: ac })
       .catch((e) => console.error('run engine 未捕获错误:', e))
       .finally(() => {

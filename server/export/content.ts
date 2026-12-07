@@ -1,5 +1,12 @@
 import type { MessageDTO } from '@shared/types/api'
-import type { ContentPart, ProcessStep, SearchAction, UrlCitation } from '@shared/types/domain'
+import type {
+  CodeExecution,
+  ContentPart,
+  ProcessStep,
+  SearchAction,
+  UrlCitation,
+} from '@shared/types/domain'
+import { fencedBlock } from '@shared/util/markdownFence'
 import { processStepsOf, searchActionsOf } from '@shared/util/processTrack'
 import { xPostUrl } from '@shared/util/searchActivity'
 import { safeHttpUrl } from '@shared/util/url'
@@ -145,6 +152,7 @@ export function searchLineOf(a: SearchAction): string {
     case 'search':
       return a.error ? `搜索失败（${a.error}）` : quoted ? `搜索：${quoted}` : '搜索'
     case 'open_page':
+      if (a.error) return `打开页面失败（${a.error}）${a.url ? `：${a.url}` : ''}`
       return a.url ? `打开页面：${a.url}` : '打开页面'
     case 'find_in_page': {
       const target = a.url ? `：${a.url}` : ''
@@ -161,12 +169,36 @@ export function searchLineOf(a: SearchAction): string {
   }
 }
 
+/** 代码执行步骤的标题，失败时附带错误码。 */
+export function codeHeadlineOf(execution: CodeExecution): string {
+  if (execution.error) return `代码执行失败（${execution.error}）`
+  return execution.failed ? '代码执行失败' : '代码执行'
+}
+
+/** Markdown 类导出中的代码执行：标题加代码与输出两个围栏代码块。 */
+export function codeExecutionMarkdown(execution: CodeExecution): string {
+  return [
+    `🧑‍💻 ${codeHeadlineOf(execution)}`,
+    fencedBlock(execution.code, execution.language),
+    ...(execution.output ? ['输出：', fencedBlock(execution.output)] : []),
+  ].join('\n\n')
+}
+
+/** 纯文本导出中的代码执行：标题、代码与输出逐行排列。 */
+export function codeExecutionText(execution: CodeExecution): string {
+  return [
+    `🧑‍💻 ${codeHeadlineOf(execution)}`,
+    execution.code,
+    ...(execution.output ? ['输出：', execution.output] : []),
+  ].join('\n')
+}
+
 /** 检索过程的逐步文字描述（新旧消息均经适配器读取）。 */
 export function searchLines(m: MessageDTO): string[] {
   return searchActionsOf(m).map(searchLineOf)
 }
 
-/** 按导出选项筛选统一过程轨；commentary 与 reasoning 共用「思考过程」选项。 */
+/** 按导出选项筛选统一过程轨；commentary、reasoning 与代码执行共用「思考过程」选项。 */
 export function exportProcessSteps(
   m: MessageDTO,
   includeReasoning: boolean,
