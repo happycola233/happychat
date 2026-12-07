@@ -1,11 +1,12 @@
 import type { MessageUsage, ModelParams, UrlCitation } from '@shared/types/domain'
-import { GEMINI_WEB_TOOL_TYPES } from '@shared/util/gemini'
+import { effectiveCodeExecutionEnabled } from '@shared/util/codeExecution'
+import { GEMINI_CODE_EXECUTION_TOOL_TYPE, GEMINI_WEB_TOOL_TYPES } from '@shared/util/gemini'
 import { effectiveReasoningEffort } from '@shared/util/reasoning'
 import { effectiveWebSearchEnabled } from '@shared/util/searchTools'
 import { commentaryTextsOf } from '@shared/util/processTrack'
 import { safeHttpUrl } from '@shared/util/url'
 import type { PathMessage, ResolvedAttachment } from './context'
-import { isPlainObject, mergeDeep, toolsGatedByWebToggle, type RequestModelConfig } from './params'
+import { isPlainObject, mergeDeep, toolsGatedBySwitches, type RequestModelConfig } from './params'
 
 /** Interactions API 的 step 与 content 均为带 type 的 JSON 对象，原样透传上游。 */
 export type GeminiStep = Record<string, unknown>
@@ -116,6 +117,19 @@ function isGeminiWebTool(tool: Record<string, unknown>): boolean {
   return typeof tool.type === 'string' && GEMINI_WEB_TOOL_TYPES.includes(tool.type)
 }
 
+/**
+ * 上游代码执行不接受 PDF 等 document 内容（返回 400「mime type is not supported for code
+ * execution」）。本次上下文（含历史轮次）带有文档时只能二选一，保留文件、暂停代码执行。
+ */
+export function geminiInputHasDocument(input: GeminiStep[]): boolean {
+  return input.some(
+    (step) =>
+      step.type === 'user_input' &&
+      Array.isArray(step.content) &&
+      step.content.some((content) => isPlainObject(content) && content.type === 'document'),
+  )
+}
+
 export interface BuildGeminiBodyOptions {
   model: RequestModelConfig
   input: GeminiStep[]
@@ -127,7 +141,7 @@ export interface BuildGeminiBodyOptions {
 /**
  * 构建 /v1beta/interactions 请求。始终 store=false：历史由本站逐轮完整回放，上游不保存对话。
  * thinking_level 来自思考档位，tools 中的 google_search / url_context 随联网开关下发，
- * 其余高级 JSON 最后深度合并。
+ * code_execution 随代码执行开关下发（上下文带文档时不下发），其余高级 JSON 最后深度合并。
  */
 export function buildGeminiBody(options: BuildGeminiBodyOptions): Record<string, unknown> {
   const { model, input, instructions, userParams, stream } = options
@@ -149,11 +163,14 @@ export function buildGeminiBody(options: BuildGeminiBodyOptions): Record<string,
 
   const { tools: configuredTools, ...otherHardParams } = hardParams
   mergeDeep(body, otherHardParams)
-  const tools = toolsGatedByWebToggle(
-    configuredTools,
-    effectiveWebSearchEnabled(model, userParams),
-    isGeminiWebTool,
-  )
+  const webEnabled = effectiveWebSearchEnabled(model, userParams)
+  const codeExecutionEnabled =
+    effectiveCodeExecutionEnabled(model, userParams) && !geminiInputHasDocument(input)
+  const tools = toolsGatedBySwitches(configuredTools, (tool) => {
+    if (isGeminiWebTool(tool)) return webEnabled
+    if (tool.type === GEMINI_CODE_EXECUTION_TOOL_TYPE) return codeExecutionEnabled
+    return true
+  })
   if (tools) body.tools = tools
   return body
 }

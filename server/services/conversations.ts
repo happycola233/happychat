@@ -9,6 +9,10 @@ import type { ContentPart, ModelParams, ReasoningEffort } from '@shared/types/do
 import { textFromContent } from '@shared/util/contentText'
 import { summarizeArtifactBlocks } from '@shared/util/artifactBlocks'
 import { stripInlineCitations } from '@shared/util/citations'
+import {
+  effectiveCodeExecutionEnabled,
+  modelKindSupportsCodeExecution,
+} from '@shared/util/codeExecution'
 import { DEFAULT_CONTEXT_POLICY, isContextAttachment } from '@shared/util/contextPolicy'
 import { normalizeModelCapabilities } from '@shared/util/modelCapabilities'
 import { costUsd as estimateCostUsd } from '@shared/util/cost'
@@ -521,11 +525,13 @@ interface ConversationRunPreferenceRow {
   modelDefaultEffort: typeof models.$inferSelect.defaultEffort | null
   modelDefaultWebSearch: boolean | null
   modelDefaultXSearch: boolean | null
+  modelDefaultCodeExecution: boolean | null
 }
 
 type ConversationRunPreferenceParams = {
   web_search?: boolean
   x_search?: boolean
+  code_execution?: boolean
   reasoning_effort?: ReasoningEffort
 }
 
@@ -550,6 +556,7 @@ function toConversationRunPreferences(
       defaultEffort: row.modelDefaultEffort,
       defaultWebSearch: row.modelDefaultWebSearch ?? false,
       defaultXSearch: row.modelDefaultXSearch ?? false,
+      defaultCodeExecution: row.modelDefaultCodeExecution ?? false,
     }
     const supportsSearchTools = modelKindSupportsSearchTools(row.modelKind ?? undefined)
     if (supportsSearchTools && capabilities.web_search) {
@@ -558,11 +565,15 @@ function toConversationRunPreferences(
     if (supportsSearchTools && capabilities.x_search) {
       params.x_search = effectiveXSearchEnabled(modelConfig, rp)
     }
+    if (modelKindSupportsCodeExecution(row.modelKind ?? undefined) && capabilities.code_execution) {
+      params.code_execution = effectiveCodeExecutionEnabled(modelConfig, rp)
+    }
     const effort = effectiveReasoningEffort(modelConfig, rp)
     if (effort) params.reasoning_effort = effort
   } else {
     if (rp.web_search !== undefined) params.web_search = rp.web_search
     if (rp.x_search !== undefined) params.x_search = rp.x_search
+    if (rp.code_execution !== undefined) params.code_execution = rp.code_execution
     if (rp.reasoning_effort !== undefined) params.reasoning_effort = rp.reasoning_effort
   }
 
@@ -573,7 +584,7 @@ function toConversationRunPreferences(
 }
 
 /**
- * 会话最近一次生成所用的模型与联网/思考参数（用于打开会话时恢复控件）。
+ * 会话最近一次生成所用的模型与联网/代码执行/思考参数（用于打开会话时恢复控件）。
  * 独立分支不复制 run 审计记录，因此在没有 run 时回退到会话保存的目标时点设置。
  */
 export async function getConversationLastRun(
@@ -590,6 +601,7 @@ export async function getConversationLastRun(
       modelDefaultEffort: models.defaultEffort,
       modelDefaultWebSearch: models.defaultWebSearch,
       modelDefaultXSearch: models.defaultXSearch,
+      modelDefaultCodeExecution: models.defaultCodeExecution,
     })
     .from(runs)
     .leftJoin(models, eq(runs.modelId, models.id))
@@ -609,6 +621,7 @@ export async function getConversationLastRun(
       modelDefaultEffort: models.defaultEffort,
       modelDefaultWebSearch: models.defaultWebSearch,
       modelDefaultXSearch: models.defaultXSearch,
+      modelDefaultCodeExecution: models.defaultCodeExecution,
     })
     .from(conversations)
     .leftJoin(models, eq(conversations.modelId, models.id))

@@ -21,6 +21,7 @@ function model(overrides: Partial<ModelRow> = {}): ModelRow {
       file_input: true,
       web_search: true,
       x_search: false,
+      code_execution: false,
       image_generation: false,
       reasoning: true,
       artifacts: false,
@@ -35,6 +36,7 @@ function model(overrides: Partial<ModelRow> = {}): ModelRow {
     replayProviderContext: true,
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: false,
     ...overrides,
   }
 }
@@ -197,7 +199,7 @@ describe('buildAnthropicBody', () => {
     ).toThrow('思考关闭时 effort 仅支持 low、medium、high')
   })
 
-  it('只在开关开启时应用高级 JSON 中的 thinking 与 web search 模板', () => {
+  it('只在开关开启时应用高级 JSON 中的 thinking 与联网模板，未开放代码执行时搜索改为直接调用', () => {
     const base = model()
     const enabled = buildAnthropicBody({
       model: { ...base, defaultWebSearch: true },
@@ -216,7 +218,10 @@ describe('buildAnthropicBody', () => {
       cache_control: { type: 'ephemeral' },
       thinking: { type: 'adaptive', display: 'summarized' },
       output_config: { effort: 'high' },
-      tools: [{ type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] }],
+      tools: [
+        { type: 'web_search_20260318', name: 'web_search' },
+        { type: 'web_fetch_20260318', name: 'web_fetch', citations: { enabled: true } },
+      ],
     })
     expect(enabled).not.toHaveProperty('temperature')
     expect(enabled).not.toHaveProperty('top_p')
@@ -398,9 +403,11 @@ describe('Anthropic 程序化工具调用', () => {
     { type: 'code_execution_20260521', name: 'code_execution' },
   ]
 
-  it('Haiku 5.5 的 adaptive summarized 思考与三种服务端工具原样下发，联网关闭时只保留代码执行', () => {
-    const haiku = model({
+  const haikuWithSandbox = () =>
+    model({
       modelId: 'claude-haiku-5-5',
+      capabilities: { ...model().capabilities, code_execution: true },
+      defaultCodeExecution: true,
       hardParams: {
         thinking: { type: 'adaptive', display: 'summarized' },
         tools: programmaticTools,
@@ -408,6 +415,9 @@ describe('Anthropic 程序化工具调用', () => {
       allowedEfforts: ['none', 'low', 'medium', 'high'],
       defaultEffort: 'medium',
     })
+
+  it('Haiku 5.5 的 adaptive summarized 思考与三种服务端工具原样下发，联网关闭时只保留代码执行', () => {
+    const haiku = haikuWithSandbox()
     const enabled = buildAnthropicBody({
       model: haiku,
       messages: [],
@@ -428,6 +438,47 @@ describe('Anthropic 程序化工具调用', () => {
     })
     expect(disabled.thinking).toEqual({ type: 'disabled' })
     expect(disabled.tools).toEqual([{ type: 'code_execution_20260521', name: 'code_execution' }])
+  })
+
+  it('关闭代码执行时移除沙箱，只能在代码中调用的搜索与抓取改为直接调用', () => {
+    const body = buildAnthropicBody({
+      model: haikuWithSandbox(),
+      messages: [],
+      instructions: null,
+      userParams: { web_search: true, code_execution: false },
+      stream: true,
+    })
+    expect(body.tools).toEqual([
+      { type: 'web_search_20260318', name: 'web_search' },
+      { type: 'web_fetch_20260318', name: 'web_fetch', citations: { enabled: true } },
+    ])
+  })
+
+  it('移除代码执行调用方时保留工具上其他显式调用方', () => {
+    const customTool = {
+      name: 'lookup',
+      input_schema: { type: 'object' },
+      allowed_callers: ['direct', 'code_execution_20260521'],
+    }
+    const body = buildAnthropicBody({
+      model: model({ hardParams: { tools: [customTool] } }),
+      messages: [],
+      instructions: null,
+      userParams: {},
+      stream: true,
+    })
+    expect(body.tools).toEqual([{ ...customTool, allowed_callers: ['direct'] }])
+  })
+
+  it('两个开关都关闭且没有其他工具时省略 tools 字段', () => {
+    const body = buildAnthropicBody({
+      model: haikuWithSandbox(),
+      messages: [],
+      instructions: null,
+      userParams: { web_search: false, code_execution: false },
+      stream: true,
+    })
+    expect(body).not.toHaveProperty('tools')
   })
 
   it('网页抓取的文档引用按读取过的页面标题还原网址', () => {

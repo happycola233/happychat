@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, Check, Copy, FileJson2 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { requestPreviewSchema, type RequestPreviewInput } from '@shared/schemas/request-preview'
+import { modelKindSupportsCodeExecution } from '@shared/util/codeExecution'
 import { requestPreviewCurl } from './requestPreviewCurl'
 import { previewModelRequest } from '../../api/admin'
 import { Button } from '../../components/ui/Button'
@@ -60,6 +61,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
   const [effort, setEffort] = useState('')
   const [webSearch, setWebSearch] = useState('')
   const [xSearch, setXSearch] = useState('')
+  const [codeExecution, setCodeExecution] = useState('')
   const [userParamsText, setUserParamsText] = useState('')
   const [copied, setCopied] = useState<'json' | 'curl' | null>(null)
   const serializedDraft = JSON.stringify({
@@ -71,6 +73,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
     effort,
     webSearch,
     xSearch,
+    codeExecution,
     userParamsText,
   })
   const [settledDraft, setSettledDraft] = useState(serializedDraft)
@@ -88,6 +91,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
       effort: string
       webSearch: string
       xSearch: string
+      codeExecution: string
       userParamsText: string
     }
     if (!state.route) return { error: '请先在「线路」中选择供应商。' }
@@ -109,6 +113,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
     if (state.effort) userParams.reasoning_effort = state.effort
     if (state.webSearch) userParams.web_search = state.webSearch === 'on'
     if (state.xSearch) userParams.x_search = state.xSearch === 'on'
+    if (state.codeExecution) userParams.code_execution = state.codeExecution === 'on'
     const parsed = requestPreviewSchema.safeParse({
       route: state.route,
       model: {
@@ -151,7 +156,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
       toast.error('复制失败，请选择内容后手动复制')
     }
   }
-  const searchOptions = [
+  const switchOptions = [
     { value: '', label: '跟随模型默认' },
     { value: 'on', label: '开启' },
     { value: 'off', label: '关闭' },
@@ -229,7 +234,7 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
                 size="sm"
                 value={webSearch}
                 onChange={(event) => setWebSearch(event.target.value)}
-                options={searchOptions}
+                options={switchOptions}
               />
             </label>
           )}
@@ -241,7 +246,19 @@ export function RequestPreview({ draft, routes }: { draft: PreviewDraft; routes:
                 size="sm"
                 value={xSearch}
                 onChange={(event) => setXSearch(event.target.value)}
-                options={searchOptions}
+                options={switchOptions}
+              />
+            </label>
+          )}
+          {draft.capabilities.code_execution && modelKindSupportsCodeExecution(draft.kind) && (
+            <label className="flex min-w-0 items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+              <span className="shrink-0">代码执行</span>
+              <Select
+                className="w-36"
+                size="sm"
+                value={codeExecution}
+                onChange={(event) => setCodeExecution(event.target.value)}
+                options={switchOptions}
               />
             </label>
           )}

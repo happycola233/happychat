@@ -205,6 +205,8 @@ export function anthropicDefaultReasoningEffort(
 }
 
 export const ANTHROPIC_WEB_SEARCH_TOOL_TYPE = 'web_search_20260318'
+export const ANTHROPIC_WEB_FETCH_TOOL_TYPE = 'web_fetch_20260318'
+export const ANTHROPIC_CODE_EXECUTION_TOOL_TYPE = 'code_execution_20260521'
 
 /** 优先使用目录报告的完整上限；缺字段的网关按型号取普通 Messages 上限，不启用 Batch beta。 */
 export function anthropicDefaultMaxOutputTokens(
@@ -259,6 +261,8 @@ export function hasAnthropicThinkingBudgetConflict(maxTokens: unknown, thinking:
  * Anthropic Messages 的可见高级 JSON 模板。
  *
  * `thinking` 与 `tools` 是受界面开关管理的参数模板：仅在对应开关开启时进入请求。
+ * 默认配备联网搜索、网页抓取与代码执行沙箱：搜索与抓取只在代码中调用（程序化工具调用），
+ * 由模型在沙箱里批量检索、过滤后再读入上下文；关闭代码执行时构建器会把它们改回直接调用。
  * 必填的 `max_tokens` 由默认参数栏中的 `max_output_tokens` 显式映射，不在这里重复配置。
  */
 export function createAnthropicDefaultHardParams(
@@ -272,13 +276,6 @@ export function createAnthropicDefaultHardParams(
     cache_control: {
       type: 'ephemeral',
     },
-    tools: [
-      {
-        type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
-        name: 'web_search',
-        allowed_callers: ['direct'],
-      },
-    ],
   }
   if (profile.preferredThinkingType === 'adaptive') {
     hardParams.thinking = { type: 'adaptive', display: 'summarized' }
@@ -289,6 +286,20 @@ export function createAnthropicDefaultHardParams(
       display: 'summarized',
     }
   }
+  hardParams.tools = [
+    {
+      type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
+      name: 'web_search',
+      allowed_callers: [ANTHROPIC_CODE_EXECUTION_TOOL_TYPE],
+    },
+    {
+      type: ANTHROPIC_WEB_FETCH_TOOL_TYPE,
+      name: 'web_fetch',
+      allowed_callers: [ANTHROPIC_CODE_EXECUTION_TOOL_TYPE],
+      citations: { enabled: true },
+    },
+    { type: ANTHROPIC_CODE_EXECUTION_TOOL_TYPE, name: 'code_execution' },
+  ]
   return hardParams
 }
 

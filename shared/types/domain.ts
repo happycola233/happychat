@@ -45,12 +45,14 @@ export type AnnouncementPhase = 'draft' | 'scheduled' | 'active' | 'expired'
  *
  * `x_search` 是 xAI Grok 独有的 X（原 Twitter）站内检索工具，与 `web_search` 相互独立，
  * 可同时开启；旧记录没有该字段，读取时按 false 处理。
+ * `code_execution` 是 Anthropic / Gemini 原生协议的服务端代码执行沙箱，由聊天输入区开关启停。
  */
 export interface ModelCapabilities {
   vision: boolean
   file_input: boolean
   web_search: boolean
   x_search: boolean
+  code_execution: boolean
   image_generation: boolean
   reasoning: boolean
   /** 站内渲染能力（非上游参数）：系统提示词附加 Artifacts 协议，模型可在回答中输出由站内沙箱渲染的 Artifact。 */
@@ -171,6 +173,7 @@ export interface ModelParams {
   reasoning_effort?: ReasoningEffort
   web_search?: boolean
   x_search?: boolean
+  code_execution?: boolean
   image?: ImageOptions
 }
 

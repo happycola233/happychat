@@ -114,6 +114,7 @@ function fixture(kind: ModelKind = 'responses', reasoning = false) {
         file_input: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         reasoning,
         image_generation: kind === 'image',
         artifacts: false,

@@ -51,18 +51,22 @@ describe('Anthropic model presets', () => {
     expect(anthropicModelProfile('claude-sonnet-5').canDisableThinking).toBe(true)
   })
 
-  it('最新搜索在新旧模型中均默认直接调用，不限制搜索次数', () => {
-    const modern = createAnthropicDefaultHardParams('claude-opus-5-5')
-    const legacy = createAnthropicDefaultHardParams('claude-haiku-4-5')
-    expect(modern.tools).toEqual([
-      { type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] },
-    ])
-    expect(legacy.tools).toEqual([
+  it('默认配备沙箱：搜索与抓取只在代码中调用，不限制搜索次数', () => {
+    const expectedTools = [
       {
         type: 'web_search_20260318',
         name: 'web_search',
-        allowed_callers: ['direct'],
+        allowed_callers: ['code_execution_20260521'],
       },
-    ])
+      {
+        type: 'web_fetch_20260318',
+        name: 'web_fetch',
+        allowed_callers: ['code_execution_20260521'],
+        citations: { enabled: true },
+      },
+      { type: 'code_execution_20260521', name: 'code_execution' },
+    ]
+    expect(createAnthropicDefaultHardParams('claude-opus-5-5').tools).toEqual(expectedTools)
+    expect(createAnthropicDefaultHardParams('claude-haiku-4-5').tools).toEqual(expectedTools)
   })
 })

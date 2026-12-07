@@ -19,6 +19,7 @@ import {
   hasAnthropicMaxOutputTokens,
   hasAnthropicThinkingBudgetConflict,
 } from '@shared/util/anthropic'
+import { modelKindSupportsCodeExecution } from '@shared/util/codeExecution'
 import { normalizeModelCapabilitiesForKind } from '@shared/util/modelCapabilities'
 import { normalizeModelIcon } from '@shared/util/modelIcon'
 import { normalizeModelTags } from '@shared/util/modelTags'
@@ -64,6 +65,7 @@ export function toModelDTO(m: ModelRow): ModelDTO {
     defaultEffort: m.defaultEffort ?? null,
     defaultWebSearch: isChatCompletions ? false : m.defaultWebSearch,
     defaultXSearch: isChatCompletions ? false : m.defaultXSearch,
+    defaultCodeExecution: modelKindSupportsCodeExecution(m.kind) && m.defaultCodeExecution,
     defaultParams: normalizeSearchParamsForModelKind(m.kind, m.defaultParams) ?? null,
   }
 }
@@ -519,6 +521,8 @@ export function createModelInTransaction(
         replayProviderContext: input.replayProviderContext,
         defaultWebSearch: isChatCompletions ? false : input.defaultWebSearch,
         defaultXSearch: isChatCompletions ? false : input.defaultXSearch,
+        defaultCodeExecution:
+          modelKindSupportsCodeExecution(input.kind) && input.defaultCodeExecution,
         sort: input.sort,
       })
       .returning()
@@ -596,6 +600,7 @@ export async function duplicateModel(id: string): Promise<DuplicateModelResult> 
             replayProviderContext: source.replayProviderContext,
             defaultWebSearch: isChatCompletions ? false : source.defaultWebSearch,
             defaultXSearch: isChatCompletions ? false : source.defaultXSearch,
+            defaultCodeExecution: source.defaultCodeExecution,
             // 保留 sort 使副本紧邻源模型；下次拖拽会重写为唯一的稀疏排序值。
             sort: source.sort,
           })
@@ -754,6 +759,11 @@ export function updateModelInTransaction(
   } else {
     if (input.defaultWebSearch !== undefined) patch.defaultWebSearch = input.defaultWebSearch
     if (input.defaultXSearch !== undefined) patch.defaultXSearch = input.defaultXSearch
+  }
+  if (!modelKindSupportsCodeExecution(nextKind)) {
+    patch.defaultCodeExecution = false
+  } else if (input.defaultCodeExecution !== undefined) {
+    patch.defaultCodeExecution = input.defaultCodeExecution
   }
   if (input.sort !== undefined) patch.sort = input.sort
   // 只改线路时也刷新 updatedAt，让列表与配置导出能看出该模型被调整过。

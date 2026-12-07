@@ -52,6 +52,7 @@ export const capabilitiesSchema = z.object({
   image_generation: z.boolean(),
   reasoning: z.boolean(),
   // 后加入的能力位，缺省规则同 x_search。
+  code_execution: z.boolean().default(false),
   artifacts: z.boolean().default(false),
 })
 
@@ -176,6 +177,7 @@ export const modelParamsSchema = z.object({
   reasoning_effort: effortSchema.optional(),
   web_search: z.boolean().optional(),
   x_search: z.boolean().optional(),
+  code_execution: z.boolean().optional(),
   image: imageOptionsSchema.optional(),
 })
 
@@ -339,6 +341,7 @@ export const modelUpdateSchema = z.object({
   replayProviderContext: z.boolean().optional(),
   defaultWebSearch: z.boolean().optional(),
   defaultXSearch: z.boolean().optional(),
+  defaultCodeExecution: z.boolean().optional(),
   sort: z.number().int().optional(),
 })
 
@@ -347,6 +350,7 @@ const defaultCapabilities = {
   file_input: false,
   web_search: false,
   x_search: false,
+  code_execution: false,
   image_generation: false,
   reasoning: false,
   artifacts: false,
@@ -374,6 +378,7 @@ export const modelCreateSchema = z.object({
   replayProviderContext: z.boolean().default(false),
   defaultWebSearch: z.boolean().default(false),
   defaultXSearch: z.boolean().default(false),
+  defaultCodeExecution: z.boolean().default(false),
   sort: z.number().int().default(0),
 })
 

@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PROMPT_VARIABLES } from '@shared/util/promptTemplate'
 import {
+  ANTHROPIC_CODE_EXECUTION_TOOL_TYPE,
   ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
   anthropicDefaultMaxOutputTokens,
   anthropicDefaultReasoningEffort,
@@ -25,6 +26,7 @@ import type {
   ModelParams,
   ModelPricing,
 } from '@shared/types/domain'
+import { modelKindSupportsCodeExecution } from '@shared/util/codeExecution'
 import { guessModelIconSlug } from '@shared/util/modelIconGuess'
 import { normalizeModelCapabilitiesForKind } from '@shared/util/modelCapabilities'
 import * as adminApi from '../../api/admin'
@@ -105,6 +107,7 @@ const CAP_LABELS: Record<EditableCapability, string> = {
   file_input: '文件输入',
   web_search: '联网搜索',
   x_search: 'X 搜索（xAI）',
+  code_execution: '代码执行',
   reasoning: '思考（reasoning）',
 }
 
@@ -113,6 +116,7 @@ const EDITABLE_CAP_KEYS: EditableCapability[] = [
   'file_input',
   'web_search',
   'x_search',
+  'code_execution',
   'reasoning',
 ]
 
@@ -122,6 +126,7 @@ const NEW_MODEL_CAPS: ModelCapabilities = {
   file_input: false,
   web_search: false,
   x_search: false,
+  code_execution: false,
   image_generation: false,
   reasoning: false,
   artifacts: true,
@@ -263,6 +268,10 @@ function ModelEditorForm({
   })
   const [defaultWebSearch, setDefaultWebSearch] = useState(model?.defaultWebSearch ?? false)
   const [defaultXSearch, setDefaultXSearch] = useState(model?.defaultXSearch ?? false)
+  // 新建的原生协议模型默认开启代码执行；其他协议保存时会统一收敛为关闭。
+  const [defaultCodeExecution, setDefaultCodeExecution] = useState(
+    model?.defaultCodeExecution ?? true,
+  )
   const [replayProviderContext, setReplayProviderContext] = useState(
     model?.replayProviderContext ?? false,
   )
@@ -288,6 +297,7 @@ function ModelEditorForm({
     defaultEffortDraftId,
     defaultWebSearch,
     defaultXSearch,
+    defaultCodeExecution,
     replayProviderContext,
     params,
     pricing,
@@ -354,6 +364,7 @@ function ModelEditorForm({
       file_input: true,
       web_search: true,
       x_search: false,
+      code_execution: true,
       reasoning: profile.preferredThinkingType !== null,
     }))
     setReplayProviderContext(true)
@@ -398,6 +409,7 @@ function ModelEditorForm({
       file_input: true,
       web_search: true,
       x_search: false,
+      code_execution: true,
       reasoning: true,
     }))
     setReplayProviderContext(true)
@@ -518,6 +530,7 @@ function ModelEditorForm({
         replayProviderContext,
         defaultWebSearch: capabilities.web_search ? defaultWebSearch : false,
         defaultXSearch: capabilities.x_search ? defaultXSearch : false,
+        defaultCodeExecution: capabilities.code_execution ? defaultCodeExecution : false,
         defaultParams: params,
         pricing: cleanedPricing(),
         hardParams,
@@ -903,7 +916,8 @@ function ModelEditorForm({
               {EDITABLE_CAP_KEYS.filter(
                 (key) =>
                   !(kind === 'chat' && (key === 'web_search' || key === 'x_search')) &&
-                  !((kind === 'anthropic' || kind === 'gemini') && key === 'x_search'),
+                  !((kind === 'anthropic' || kind === 'gemini') && key === 'x_search') &&
+                  !(key === 'code_execution' && !modelKindSupportsCodeExecution(kind)),
               ).map((key) => (
                 <label key={key} className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-neutral-600 dark:text-neutral-300">{CAP_LABELS[key]}</span>
@@ -956,6 +970,19 @@ function ModelEditorForm({
                 label="默认开启联网搜索"
                 checked={defaultWebSearch}
                 onChange={setDefaultWebSearch}
+              />
+            )}
+
+            {modelKindSupportsCodeExecution(kind) && caps.code_execution && (
+              <ToggleRow
+                label="默认开启代码执行"
+                description={
+                  kind === 'gemini'
+                    ? '模型可在上游沙箱中运行 Python 完成计算与数据处理，用户可在输入区随时开关。对话上下文包含 PDF 时，该次请求不启用代码执行，以保证文件可被读取。'
+                    : '模型可在上游沙箱中运行代码、读写文件，并在代码里批量调用联网搜索与网页抓取；用户可在输入区随时开关。'
+                }
+                checked={defaultCodeExecution}
+                onChange={setDefaultCodeExecution}
               />
             )}
 
@@ -1205,16 +1232,16 @@ function ModelEditorForm({
                 <code className="font-mono">tools</code> 中的原生联网模板必须显式包含官方带版本的
                 type（默认 <code className="font-mono">{ANTHROPIC_WEB_SEARCH_TOOL_TYPE}</code>）与{' '}
                 <code className="font-mono">name: web_search</code>
-                。联网开关只决定是否保留联网搜索与网页抓取（
-                <code className="font-mono">web_fetch_*</code>）模板；
-                删除模板后，即使打开联网也不会暗中补回。日期后缀是官方固定的工具协议版本，不是失效日期；默认不设置{' '}
+                。联网开关决定是否保留联网搜索与网页抓取（
+                <code className="font-mono">web_fetch_*</code>）模板，代码执行开关决定是否保留{' '}
+                <code className="font-mono">code_execution_*</code>{' '}
+                沙箱；删除模板后，即使打开开关也不会暗中补回。日期后缀是官方固定的工具协议版本，不是失效日期；默认不设置{' '}
                 <code className="font-mono">max_uses</code>
-                ，不人为限制单次搜索次数。默认使用{' '}
-                <code className="font-mono">allowed_callers: ["direct"]</code>
-                ，直接搜索并返回完整结果；可按需调整调用方式以启用动态过滤，或改为{' '}
-                <code className="font-mono">allowed_callers: ["code_execution_20260521"]</code>{' '}
-                并添加 <code className="font-mono">code_execution_20260521</code>{' '}
-                工具，让模型在代码中批量搜索、抓取与计算。代码执行等其他工具始终原样下发。
+                ，不人为限制单次搜索次数。默认模板为搜索与抓取设置{' '}
+                <code className="font-mono">
+                  allowed_callers: ["{ANTHROPIC_CODE_EXECUTION_TOOL_TYPE}"]
+                </code>
+                ，模型在沙箱代码中批量搜索、抓取并过滤后再读入结果；关闭代码执行时，本次请求会移除其中的代码执行调用方，改为由模型直接调用。其他工具始终原样下发。
               </p>
             ) : kind === 'gemini' ? (
               <div className="space-y-1 text-xs leading-5 text-neutral-400">
@@ -1228,7 +1255,8 @@ function ModelEditorForm({
                   <code className="font-mono">google_search</code> 与{' '}
                   <code className="font-mono">url_context</code> 随联网开关整体保留或移除；
                   <code className="font-mono">code_execution</code>{' '}
-                  等其他工具始终原样下发。删除模板后，即使打开联网也不会暗中补回。
+                  随代码执行开关保留或移除，对话上下文包含 PDF
+                  时该次请求不下发代码执行。删除模板后，即使打开开关也不会暗中补回；其他工具始终原样下发。
                 </p>
               </div>
             ) : kind === 'chat' ? (
@@ -1283,6 +1311,7 @@ function ModelEditorForm({
                 replayProviderContext,
                 defaultWebSearch,
                 defaultXSearch,
+                defaultCodeExecution,
               }}
             />
           )}

@@ -17,7 +17,7 @@ export const queuedMessageSchema = z.object({
   imageSources: z.array(z.object({ attachmentId: z.string().min(1), label: z.string() })),
   modelName: z.string(),
   runPrefs: modelParamsSchema
-    .pick({ web_search: true, x_search: true, reasoning_effort: true })
+    .pick({ web_search: true, x_search: true, code_execution: true, reasoning_effort: true })
     .nullable(),
   reasoningEnabled: z.boolean(),
 })

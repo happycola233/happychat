@@ -1261,9 +1261,16 @@ html.hc-ios .hc-chat-scroll {
   background: var(--hc-reasoning-surface);
   -webkit-backdrop-filter: saturate(1.08) blur(10px);
   backdrop-filter: saturate(1.08) blur(10px);
+}
+/*
+ * 吸顶标题下方的分隔线与渐隐只在过程内容展开时绘制，用来隔开从标题下滚过的过程内容。
+ * 收起后紧随其后的是回答：分隔线会成为标题与回答之间一条多余的细线，回答首个代码块
+ * 只隔 8px，12px 的渐隐还会压在它顶边上，深色模式下尤其明显。
+ */
+.hc-reasoning-sticky[data-body-visible] {
   box-shadow: 0 1px 0 var(--hc-reasoning-divider);
 }
-.hc-reasoning-sticky::after {
+.hc-reasoning-sticky[data-body-visible]::after {
   content: '';
   position: absolute;
   right: 0;

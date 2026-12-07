@@ -13,6 +13,7 @@ const searchCapabilities: ModelCapabilities = {
   file_input: false,
   web_search: true,
   x_search: true,
+  code_execution: false,
   image_generation: false,
   reasoning: false,
   artifacts: false,

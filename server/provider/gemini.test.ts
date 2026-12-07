@@ -5,6 +5,7 @@ import {
   buildGeminiInput,
   geminiCitation,
   geminiOutputText,
+  geminiInputHasDocument,
   mapGeminiUsage,
   resolveGroundingRedirect,
 } from './gemini'
@@ -19,6 +20,7 @@ function model(overrides: Partial<RequestModelConfig> = {}): RequestModelConfig 
       file_input: true,
       web_search: true,
       x_search: false,
+      code_execution: true,
       image_generation: false,
       reasoning: true,
       artifacts: false,
@@ -33,6 +35,7 @@ function model(overrides: Partial<RequestModelConfig> = {}): RequestModelConfig 
     replayProviderContext: true,
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: true,
     ...overrides,
   }
 }
@@ -73,6 +76,86 @@ describe('buildGeminiBody', () => {
     })
     expect(disabled.tools).toEqual([{ type: 'code_execution' }])
     expect(disabled).not.toHaveProperty('system_instruction')
+  })
+
+  it('代码执行随开关启停，上下文带 PDF 时不下发', () => {
+    const pdfInput = [
+      {
+        type: 'user_input',
+        content: [
+          { type: 'document', data: 'JVBERg==', mime_type: 'application/pdf' },
+          { type: 'text', text: '总结' },
+        ],
+      },
+    ]
+    const toolTypes = (body: Record<string, unknown>) =>
+      (body.tools as { type: string }[]).map((tool) => tool.type)
+
+    expect(
+      toolTypes(
+        buildGeminiBody({
+          model: model(),
+          input: [],
+          instructions: null,
+          userParams: { web_search: true, code_execution: false },
+          stream: true,
+        }),
+      ),
+    ).toEqual(['google_search', 'url_context'])
+    expect(
+      toolTypes(
+        buildGeminiBody({
+          model: model(),
+          input: pdfInput,
+          instructions: null,
+          userParams: { web_search: true },
+          stream: true,
+        }),
+      ),
+    ).toEqual(['google_search', 'url_context'])
+    expect(
+      buildGeminiBody({
+        model: model(),
+        input: pdfInput,
+        instructions: null,
+        userParams: { web_search: false },
+        stream: true,
+      }),
+    ).not.toHaveProperty('tools')
+    expect(
+      buildGeminiBody({
+        model: model({ capabilities: { ...model().capabilities, code_execution: false } }),
+        input: [],
+        instructions: null,
+        userParams: { web_search: false, code_execution: true },
+        stream: true,
+      }),
+    ).not.toHaveProperty('tools')
+  })
+
+  it('只有 document 内容会暂停代码执行，图片与文本文件不受影响', () => {
+    expect(
+      geminiInputHasDocument([
+        {
+          type: 'user_input',
+          content: [
+            { type: 'image', data: 'aW1n', mime_type: 'image/png' },
+            { type: 'text', text: '<file name="a.txt">\nhello\n</file>' },
+          ],
+        },
+        { type: 'model_output', content: [{ type: 'text', text: '好的' }] },
+      ]),
+    ).toBe(false)
+    expect(
+      geminiInputHasDocument([
+        { type: 'user_input', content: [{ type: 'text', text: '第一问' }] },
+        { type: 'model_output', content: [{ type: 'text', text: '第一答' }] },
+        {
+          type: 'user_input',
+          content: [{ type: 'document', data: 'JVBERg==', mime_type: 'application/pdf' }],
+        },
+      ]),
+    ).toBe(true)
   })
 
   it('关闭联网且没有其他工具时省略 tools，显式空数组则原样下发', () => {

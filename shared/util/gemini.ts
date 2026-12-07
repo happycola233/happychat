@@ -73,17 +73,24 @@ export function geminiDefaultReasoningEffort(profile: GeminiModelProfile): Reaso
   return profile.defaultThinkingLevel ?? 'none'
 }
 
-/** 由联网开关整体启停的服务端工具；其余工具（如 code_execution）按高级 JSON 原样下发。 */
+/** 由联网开关整体启停的服务端工具。 */
 export const GEMINI_WEB_TOOL_TYPES: readonly string[] = ['google_search', 'url_context']
+
+/** 由代码执行开关启停的服务端工具；其余工具按高级 JSON 原样下发。 */
+export const GEMINI_CODE_EXECUTION_TOOL_TYPE = 'code_execution'
 
 /**
  * Gemini Interactions 的可见高级 JSON 模板。思考摘要默认开启，三种服务端工具默认全部配备：
- * google_search 与 url_context 随联网开关下发，code_execution 始终可用。
+ * google_search 与 url_context 随联网开关下发，code_execution 随代码执行开关下发。
  */
 export function createGeminiDefaultHardParams(): ModelHardParams {
   return {
     generation_config: { thinking_summaries: 'auto' },
-    tools: [{ type: 'google_search' }, { type: 'url_context' }, { type: 'code_execution' }],
+    tools: [
+      { type: 'google_search' },
+      { type: 'url_context' },
+      { type: GEMINI_CODE_EXECUTION_TOOL_TYPE },
+    ],
   }
 }
 

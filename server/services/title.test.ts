@@ -103,6 +103,7 @@ async function createFixture(kind: 'responses' | 'chat' | 'anthropic' = 'respons
       file_input: false,
       web_search: false,
       x_search: false,
+      code_execution: false,
       image_generation: false,
       reasoning: false,
       artifacts: false,

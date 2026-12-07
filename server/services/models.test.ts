@@ -105,6 +105,7 @@ async function createFixture(
       file_input: false,
       web_search: false,
       x_search: false,
+      code_execution: false,
       image_generation: options.kind === 'image',
       reasoning: false,
       artifacts: false,
@@ -188,6 +189,7 @@ describe('model user access', () => {
         file_input: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: true,
         artifacts: false,
@@ -196,6 +198,7 @@ describe('model user access', () => {
       replayProviderContext: true,
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       sort: 0,
     })
 
@@ -225,6 +228,7 @@ describe('model user access', () => {
           file_input: true,
           web_search: true,
           x_search: true,
+          code_execution: false,
           image_generation: false,
           reasoning: true,
           artifacts: false,
@@ -238,6 +242,7 @@ describe('model user access', () => {
         replayProviderContext: true,
         defaultWebSearch: true,
         defaultXSearch: true,
+        defaultCodeExecution: false,
       })
       .where(eq(schema.models.id, fixture.modelId))
     await modelServices.updateModelAccess(fixture.modelId, {
@@ -267,6 +272,7 @@ describe('model user access', () => {
       replayProviderContext: true,
       defaultWebSearch: true,
       defaultXSearch: true,
+      defaultCodeExecution: false,
       sort: 700,
     })
     expect(result.model.id).not.toBe(fixture.modelId)
@@ -330,6 +336,7 @@ describe('model user access', () => {
           file_input: true,
           web_search: true,
           x_search: false,
+          code_execution: false,
           image_generation: false,
           reasoning: true,
           artifacts: false,
@@ -352,7 +359,7 @@ describe('model user access', () => {
     })
   })
 
-  it('removes Web/X Search capability and defaults from newly created Chat models', async () => {
+  it('removes Web/X Search and code execution settings from newly created Chat models', async () => {
     const fixture = await createFixture()
     const result = await modelServices.createModel({
       routes: [routeTo(fixture.providerId)],
@@ -368,6 +375,7 @@ describe('model user access', () => {
         file_input: true,
         web_search: true,
         x_search: true,
+        code_execution: true,
         image_generation: false,
         reasoning: true,
         artifacts: false,
@@ -376,6 +384,7 @@ describe('model user access', () => {
       replayProviderContext: false,
       defaultWebSearch: true,
       defaultXSearch: true,
+      defaultCodeExecution: true,
       defaultParams: { temperature: 0.4, web_search: true, x_search: true },
       sort: 0,
     })
@@ -383,9 +392,10 @@ describe('model user access', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.model).toMatchObject({
-      capabilities: { web_search: false, x_search: false },
+      capabilities: { web_search: false, x_search: false, code_execution: false },
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       defaultParams: { temperature: 0.4 },
     })
     const [stored] = await dbClient.db
@@ -393,14 +403,16 @@ describe('model user access', () => {
         capabilities: schema.models.capabilities,
         defaultWebSearch: schema.models.defaultWebSearch,
         defaultXSearch: schema.models.defaultXSearch,
+        defaultCodeExecution: schema.models.defaultCodeExecution,
         defaultParams: schema.models.defaultParams,
       })
       .from(schema.models)
       .where(eq(schema.models.id, result.model.id))
     expect(stored).toMatchObject({
-      capabilities: { web_search: false, x_search: false },
+      capabilities: { web_search: false, x_search: false, code_execution: false },
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       defaultParams: { temperature: 0.4 },
     })
   })
@@ -415,12 +427,14 @@ describe('model user access', () => {
           file_input: false,
           web_search: true,
           x_search: true,
+          code_execution: false,
           image_generation: false,
           reasoning: false,
           artifacts: false,
         },
         defaultWebSearch: true,
         defaultXSearch: true,
+        defaultCodeExecution: false,
         defaultParams: { temperature: 0.6, web_search: true, x_search: true },
       })
       .where(eq(schema.models.id, fixture.modelId))
@@ -436,12 +450,14 @@ describe('model user access', () => {
       capabilities: { web_search: false, x_search: false },
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       defaultParams: { temperature: 0.6 },
     })
     expect(adminModel).toMatchObject({
       capabilities: { web_search: false, x_search: false },
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       defaultParams: { temperature: 0.6 },
     })
   })
@@ -462,6 +478,7 @@ describe('model user access', () => {
         file_input: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: false,
         artifacts: false,
@@ -470,6 +487,7 @@ describe('model user access', () => {
       replayProviderContext: false,
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       sort: 0,
     })
 
@@ -492,6 +510,7 @@ describe('model user access', () => {
         file_input: true,
         web_search: true,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: true,
         artifacts: false,
@@ -500,6 +519,7 @@ describe('model user access', () => {
       replayProviderContext: true,
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       sort: 0,
     })
 
@@ -527,6 +547,7 @@ describe('model user access', () => {
         file_input: true,
         web_search: true,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: true,
         artifacts: false,
@@ -535,6 +556,7 @@ describe('model user access', () => {
       replayProviderContext: true,
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       sort: 0,
     })
 
@@ -562,6 +584,7 @@ describe('model user access', () => {
         file_input: true,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: true,
         artifacts: false,
@@ -573,6 +596,7 @@ describe('model user access', () => {
       replayProviderContext: true,
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       sort: 0,
     })
 

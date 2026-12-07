@@ -69,6 +69,7 @@ async function createModel() {
         file_input: true,
         web_search: true,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         reasoning: true,
         artifacts: false,

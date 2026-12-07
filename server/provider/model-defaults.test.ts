@@ -68,15 +68,30 @@ describe('inferModelDefaults', () => {
       vision: true,
       file_input: true,
       web_search: true,
+      code_execution: true,
       reasoning: true,
     })
+    expect(defaults.defaultCodeExecution).toBe(true)
     expect(defaults.defaultEffort).toBe('high')
     expect(defaults.replayProviderContext).toBe(true)
     expect(defaults.defaultParams).toEqual({ max_output_tokens: 128000 })
-    expect(defaults.hardParams).toMatchObject({
+    expect(defaults.hardParams).toEqual({
       cache_control: { type: 'ephemeral' },
       thinking: { type: 'adaptive', display: 'summarized' },
-      tools: [{ type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] }],
+      tools: [
+        {
+          type: 'web_search_20260318',
+          name: 'web_search',
+          allowed_callers: ['code_execution_20260521'],
+        },
+        {
+          type: 'web_fetch_20260318',
+          name: 'web_fetch',
+          allowed_callers: ['code_execution_20260521'],
+          citations: { enabled: true },
+        },
+        { type: 'code_execution_20260521', name: 'code_execution' },
+      ],
     })
     expect(defaults.hardParams).not.toHaveProperty('max_tokens')
     expect(defaults.hardParams).not.toHaveProperty('tools.0.max_uses')
@@ -276,8 +291,15 @@ describe('inferModelDefaults', () => {
     const hydrogen = inferModelDefaults('gemini-4-hydrogen', 'gemini')
     expect(hydrogen).toMatchObject({
       kind: 'gemini',
-      capabilities: { web_search: true, x_search: false, reasoning: true, vision: true },
+      capabilities: {
+        web_search: true,
+        x_search: false,
+        code_execution: true,
+        reasoning: true,
+        vision: true,
+      },
       defaultEffort: 'high',
+      defaultCodeExecution: true,
       defaultParams: {},
       replayProviderContext: true,
       hardParams: {

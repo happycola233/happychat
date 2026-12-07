@@ -130,6 +130,7 @@ export interface ModelDTO {
   defaultEffort: ReasoningEffort | null
   defaultWebSearch: boolean
   defaultXSearch: boolean
+  defaultCodeExecution: boolean
   defaultParams: ModelParams | null
 }
 
@@ -351,10 +352,11 @@ export interface ConversationDetail {
   messages: MessageDTO[]
   /** 该会话最近一次生成所用模型（DB id），用于打开会话时恢复模型选择 */
   lastModelId: string | null
-  /** 该会话最近一次生成的联网/X 搜索/思考设置，用于恢复控件 */
+  /** 该会话最近一次生成的联网/X 搜索/代码执行/思考设置，用于恢复控件 */
   lastParams: {
     web_search?: boolean
     x_search?: boolean
+    code_execution?: boolean
     reasoning_effort?: ReasoningEffort
   } | null
   /** 消息用量行的成本展示口径；人民币汇率仅随响应返回，不持久化。 */

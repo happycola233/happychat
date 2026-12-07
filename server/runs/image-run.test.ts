@@ -80,6 +80,7 @@ async function createFixture() {
         file_input: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: true,
         reasoning: false,
         artifacts: false,

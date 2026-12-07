@@ -19,6 +19,7 @@ function model(overrides: Partial<ModelRow> = {}): ModelRow {
       file_input: false,
       web_search: false,
       x_search: false,
+      code_execution: false,
       image_generation: false,
       reasoning: false,
       artifacts: false,
@@ -30,6 +31,7 @@ function model(overrides: Partial<ModelRow> = {}): ModelRow {
     replayProviderContext: false,
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: false,
     ...overrides,
   }
 }
@@ -365,6 +367,7 @@ describe('buildChatBody', () => {
           file_input: false,
           web_search: false,
           x_search: false,
+          code_execution: false,
           image_generation: false,
           reasoning: true,
           artifacts: false,
@@ -388,6 +391,7 @@ describe('buildChatBody', () => {
           file_input: false,
           web_search: false,
           x_search: false,
+          code_execution: false,
           image_generation: false,
           reasoning: true,
           artifacts: false,

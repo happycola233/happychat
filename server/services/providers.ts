@@ -60,6 +60,7 @@ function inferredModelValues(
     replayProviderContext: d.replayProviderContext,
     defaultWebSearch: d.defaultWebSearch,
     defaultXSearch: d.defaultXSearch,
+    defaultCodeExecution: d.defaultCodeExecution,
   }
 }
 

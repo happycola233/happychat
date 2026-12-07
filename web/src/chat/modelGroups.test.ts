@@ -24,6 +24,7 @@ function model(id: string, overrides: Partial<ModelDTO> = {}): ModelDTO {
       file_input: false,
       web_search: false,
       x_search: false,
+      code_execution: false,
       image_generation: false,
       reasoning: false,
       artifacts: false,
@@ -36,6 +37,7 @@ function model(id: string, overrides: Partial<ModelDTO> = {}): ModelDTO {
     defaultEffort: null,
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: false,
     defaultParams: null,
     ...overrides,
   }
@@ -186,13 +188,7 @@ describe('openedSectionOnViewChange', () => {
   })
 
   it('reopens the selected-model group after leaving a deliberately collapsed tree root', () => {
-    const openedInFlat = openedSectionOnViewChange(
-      'tree',
-      'flat',
-      null,
-      sections,
-      'model-a',
-    )
+    const openedInFlat = openedSectionOnViewChange('tree', 'flat', null, sections, 'model-a')
 
     expect(openedInFlat).toBeNull()
     expect(openedSectionOnViewChange('flat', 'tree', openedInFlat, sections, 'model-a')).toBe(

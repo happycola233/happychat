@@ -1,11 +1,12 @@
 import type { MessageUsage, ModelParams, UrlCitation } from '@shared/types/domain'
 import { anthropicModelProfile, hasAnthropicThinkingBudgetConflict } from '@shared/util/anthropic'
 import { effectiveReasoningEffort } from '@shared/util/reasoning'
+import { effectiveCodeExecutionEnabled } from '@shared/util/codeExecution'
 import { isSupportedFileInputMime } from '@shared/util/fileTypes'
 import { effectiveWebSearchEnabled } from '@shared/util/searchTools'
 import { commentaryTextsOf } from '@shared/util/processTrack'
 import type { PathMessage, ResolvedAttachment } from './context'
-import { isPlainObject, mergeDeep, toolsGatedByWebToggle, type RequestModelConfig } from './params'
+import { isPlainObject, mergeDeep, toolsGatedBySwitches, type RequestModelConfig } from './params'
 
 export type AnthropicContentBlock = Record<string, unknown>
 
@@ -148,12 +149,30 @@ export function withHistoryCacheBreakpoint(
   })
 }
 
-/** 联网搜索与网页抓取（含动态过滤版本）随联网开关启停；代码执行等其余工具原样下发。 */
+/** 联网搜索与网页抓取（含动态过滤版本）随联网开关启停。 */
 function isAnthropicWebTool(tool: Record<string, unknown>): boolean {
   return (
     typeof tool.type === 'string' &&
     (tool.type.startsWith('web_search_') || tool.type.startsWith('web_fetch_'))
   )
+}
+
+/** 代码执行沙箱（code_execution_* 各版本）随代码执行开关启停；其余工具原样下发。 */
+function isAnthropicCodeExecutionTool(tool: Record<string, unknown>): boolean {
+  return typeof tool.type === 'string' && tool.type.startsWith('code_execution_')
+}
+
+/**
+ * 沙箱关闭后，模板里只允许在代码中调用的工具（allowed_callers 仅含 code_execution_*）
+ * 改为由模型直接调用：移除代码执行调用方，剩余为空时删掉字段，回到上游默认的 direct。
+ */
+function withoutCodeExecutionCallers(tool: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(tool.allowed_callers)) return tool
+  const { allowed_callers: callers, ...rest } = tool
+  const directCallers = callers.filter(
+    (caller) => typeof caller !== 'string' || !caller.startsWith('code_execution_'),
+  )
+  return directCallers.length > 0 ? { ...rest, allowed_callers: directCallers } : rest
 }
 
 export interface BuildAnthropicBodyOptions {
@@ -166,7 +185,7 @@ export interface BuildAnthropicBodyOptions {
 
 /**
  * 构建 /v1/messages 请求。协议必需字段和用户动态选择由应用生成；`max_tokens` 来自可见的
- * 默认参数，其余静态模板取自高级 JSON。thinking 与 web_search 条目由对应开关决定是否下发。
+ * 默认参数，其余静态模板取自高级 JSON。thinking、联网与代码执行条目由对应开关决定是否下发。
  */
 export function buildAnthropicBody(options: BuildAnthropicBodyOptions): Record<string, unknown> {
   const { model, messages, instructions, userParams, stream } = options
@@ -241,12 +260,14 @@ export function buildAnthropicBody(options: BuildAnthropicBodyOptions): Record<s
     )
   }
 
-  const tools = toolsGatedByWebToggle(
-    hardParams.tools,
-    effectiveWebSearchEnabled(model, userParams),
-    isAnthropicWebTool,
-  )
-  if (tools) body.tools = tools
+  const webEnabled = effectiveWebSearchEnabled(model, userParams)
+  const codeExecutionEnabled = effectiveCodeExecutionEnabled(model, userParams)
+  const tools = toolsGatedBySwitches(hardParams.tools, (tool) => {
+    if (isAnthropicWebTool(tool)) return webEnabled
+    if (isAnthropicCodeExecutionTool(tool)) return codeExecutionEnabled
+    return true
+  })
+  if (tools) body.tools = codeExecutionEnabled ? tools : tools.map(withoutCodeExecutionCallers)
   if (typeof body.max_tokens !== 'number') {
     throw new Error('Anthropic Messages API 必须配置 max_output_tokens（请求字段 max_tokens）')
   }

@@ -18,6 +18,7 @@ const baseModel: ModelDTO = {
     image_generation: false,
     web_search: true,
     x_search: false,
+    code_execution: false,
     artifacts: false,
   },
   allowedEfforts: [
@@ -29,6 +30,7 @@ const baseModel: ModelDTO = {
   defaultEffort: 'medium',
   defaultWebSearch: true,
   defaultXSearch: false,
+  defaultCodeExecution: false,
   defaultParams: null,
 }
 
@@ -79,5 +81,24 @@ describe('getConversationRunPrefs', () => {
         { web_search: true, x_search: true, reasoning_effort: 'high' },
       ),
     ).toEqual({ reasoning_effort: 'high' })
+  })
+
+  it('restores code execution only for native protocols that enable the sandbox', () => {
+    const gemini: ModelDTO = {
+      ...baseModel,
+      kind: 'gemini',
+      capabilities: { ...baseModel.capabilities, code_execution: true },
+      defaultCodeExecution: true,
+    }
+    expect(getConversationRunPrefs(gemini, {})).toMatchObject({ code_execution: true })
+    expect(getConversationRunPrefs(gemini, { code_execution: false })).toMatchObject({
+      code_execution: false,
+    })
+    expect(
+      getConversationRunPrefs(
+        { ...gemini, kind: 'responses' },
+        { code_execution: true, reasoning_effort: 'high' },
+      ),
+    ).not.toHaveProperty('code_execution')
   })
 })

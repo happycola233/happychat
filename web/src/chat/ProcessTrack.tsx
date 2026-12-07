@@ -585,6 +585,7 @@ export function ProcessTrack({
   // 没有小标题的纯文本思考（如 Claude、DeepSeek）折叠时露出末尾几行，作为滚动预览窗。
   const canPeek = status === 'working' && hasReasoning && !hasSectionTitles
   const peeking = canPeek && !open
+  const bodyVisible = open || peeking
   // 预览窗收起（开始回答）时须保持限高，grid 行高才会从预览高度收拢，而不是先弹到全文高度。
   const [peekClamped, setPeekClamped] = useState(peeking)
   if (peeking && !peekClamped) setPeekClamped(true)
@@ -761,6 +762,8 @@ export function ProcessTrack({
           stickyTopClassName,
           'z-20 -mx-2 px-2 py-1',
         )}
+        // 底部分隔线与渐隐只为隔开从吸顶标题下滚过的过程内容；收起时它们会落到紧随其后的回答上。
+        data-body-visible={bodyVisible || undefined}
       >
         <button
           type="button"
@@ -825,7 +828,7 @@ export function ProcessTrack({
         <div
           className={clsx(
             'hc-reasoning-collapse grid transition-[grid-template-rows,opacity] duration-300 ease-out',
-            open || peeking ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+            bodyVisible ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
           )}
           aria-hidden={!open}
         >

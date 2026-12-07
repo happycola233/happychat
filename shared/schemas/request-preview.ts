@@ -14,6 +14,7 @@ export const requestPreviewModelSchema = modelCreateSchema.pick({
   replayProviderContext: true,
   defaultWebSearch: true,
   defaultXSearch: true,
+  defaultCodeExecution: true,
 })
 
 export const requestPreviewSchema = z.object({

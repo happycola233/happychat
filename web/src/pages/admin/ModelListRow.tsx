@@ -21,6 +21,7 @@ const CAPABILITY_LABELS: { key: keyof ModelCapabilities; label: string }[] = [
   { key: 'file_input', label: '文件' },
   { key: 'web_search', label: '联网' },
   { key: 'x_search', label: 'X 搜索' },
+  { key: 'code_execution', label: '代码执行' },
   { key: 'artifacts', label: 'Artifacts' },
   { key: 'image_generation', label: '生图' },
 ]

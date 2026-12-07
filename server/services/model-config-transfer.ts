@@ -57,6 +57,7 @@ const FIELD_LABELS = {
   replayProviderContext: '私有上下文回传',
   defaultWebSearch: '默认联网搜索',
   defaultXSearch: '默认 X 搜索',
+  defaultCodeExecution: '默认代码执行',
   usageNotice: '使用提示',
   pricing: '用户计价',
   routes: '线路',
@@ -107,6 +108,7 @@ function exportEntry(
     replayProviderContext: model.replayProviderContext,
     defaultWebSearch: model.defaultWebSearch,
     defaultXSearch: model.defaultXSearch,
+    defaultCodeExecution: model.defaultCodeExecution,
     usageNotice: model.usageNotice ?? null,
     pricing: model.pricing,
     routes: model.routes.map((route) => ({

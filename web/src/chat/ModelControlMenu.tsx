@@ -5,6 +5,10 @@ import { ChevronDown, Globe, Layers3, List, Pin } from 'lucide-react'
 import type { ModelDTO, ModelGroupDTO } from '@shared/types/api'
 import type { ModelPickerView } from '@shared/types/domain'
 import {
+  effectiveCodeExecutionEnabled,
+  modelKindSupportsCodeExecution,
+} from '@shared/util/codeExecution'
+import {
   effectiveReasoningEffort,
   findReasoningEffortOption,
   isReasoningEffortAllowed,
@@ -22,7 +26,7 @@ import { useMyQuota } from '../hooks/useQuota'
 import { useChatPrefs } from '../store/chat'
 import { useSettings } from '../store/settings'
 import { useIsMobile } from '../store/sidebar'
-import { ReasoningEffortIcon } from './icons'
+import { ReasoningEffortIcon, TerminalIcon } from './icons'
 import { ModelListSection } from './ModelListViews'
 import { ImageParamsSection } from './ImageParamsSection'
 import { imageOptionsSummary } from './imageOptionsSummary'
@@ -45,6 +49,8 @@ interface Props {
   placement: MenuPlacement
   align: MenuAlign
   variant: TriggerVariant
+  /** 下一次请求带有文档，而当前模型无法同时运行代码。 */
+  codeExecutionPausedByDocument: boolean
 }
 
 /** 分区标题行：左侧标题文本独立成元素（E2E 依赖精确文本），右侧可挂操作按钮。 */
@@ -167,8 +173,8 @@ function ReasoningSection({ model }: { model: ModelDTO }) {
   )
 }
 
-/** 检索工具开关行：整行可点、开关不关闭菜单（开关视觉内联渲染，避免 button 嵌套）。 */
-function SearchToolToggleRow({
+/** 工具开关行：整行可点、开关不关闭菜单（开关视觉内联渲染，避免 button 嵌套）。 */
+function ToolToggleRow({
   label,
   icon,
   enabled,
@@ -176,6 +182,7 @@ function SearchToolToggleRow({
   onToggle,
   sheet,
   testId,
+  unavailableReason,
 }: {
   label: string
   icon: ReactNode
@@ -185,35 +192,60 @@ function SearchToolToggleRow({
   onToggle: () => void
   sheet: boolean
   testId: string
+  /** 本次请求无法使用该工具的原因：开关置灰显示为关闭，用户原有选择保留不变。 */
+  unavailableReason?: string
 }) {
+  const unavailable = Boolean(unavailableReason)
+  const checked = enabled && !unavailable
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={enabled}
+      aria-checked={checked}
+      disabled={unavailable}
       data-testid={testId}
       onClick={onToggle}
-      title={overridden ? `${label}（本次会话临时开关）` : `${label}（使用模型默认）`}
+      title={
+        unavailableReason ??
+        (overridden ? `${label}（本次会话临时开关）` : `${label}（使用模型默认）`)
+      }
       className={clsx(
-        'flex w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm text-neutral-700 transition hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800',
+        'flex w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm text-neutral-700 transition dark:text-neutral-200',
+        unavailable ? 'cursor-not-allowed' : 'hover:bg-neutral-100 dark:hover:bg-neutral-800',
         sheet ? 'py-2.5' : 'py-2',
       )}
     >
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
+      <span
+        className={clsx(
+          'flex h-4 w-4 shrink-0 items-center justify-center self-start text-neutral-500 dark:text-neutral-400',
+          unavailable && 'opacity-50',
+          // 与首行文字（20px 行高）垂直居中。
+          'mt-0.5',
+        )}
+      >
         {icon}
       </span>
-      <span className="min-w-0 flex-1">{label}</span>
+      <span className="min-w-0 flex-1">
+        <span className={clsx('block', unavailable && 'opacity-50')}>{label}</span>
+        {unavailableReason && (
+          // 不参与面板的内容宽度计算，长说明在现有宽度内换行，而不是把弹层撑宽。
+          <span className="mt-0.5 block text-xs leading-4 text-neutral-500 [contain:inline-size] dark:text-neutral-400">
+            {unavailableReason}
+          </span>
+        )}
+      </span>
       <span
         aria-hidden
         className={clsx(
           'relative h-5 w-9 shrink-0 rounded-full transition',
-          enabled ? 'bg-blue-500' : 'bg-neutral-300 dark:bg-neutral-700',
+          checked ? 'bg-blue-500' : 'bg-neutral-300 dark:bg-neutral-700',
+          unavailable && 'opacity-50',
         )}
       >
         <span
           className={clsx(
             'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all',
-            enabled ? 'left-[18px]' : 'left-0.5',
+            checked ? 'left-[18px]' : 'left-0.5',
           )}
         />
       </span>
@@ -221,28 +253,35 @@ function SearchToolToggleRow({
   )
 }
 
-/** 联网搜索 / X 搜索开关：两者相互独立，可同时开启，共处一个分区。 */
-function SearchToolsSection({
+/** 联网搜索 / X 搜索 / 代码执行开关：各自独立、可同时开启，共处一个分区。 */
+function ToolSwitchesSection({
   model,
   sheet,
   showWebSearch,
   showXSearch,
+  showCodeExecution,
+  codeExecutionPausedByDocument,
 }: {
   model: ModelDTO
   sheet: boolean
   showWebSearch: boolean
   showXSearch: boolean
+  showCodeExecution: boolean
+  codeExecutionPausedByDocument: boolean
 }) {
   const activeWebSearch = useChatPrefs((s) => s.activeWebSearch)
   const setActiveWebSearch = useChatPrefs((s) => s.setActiveWebSearch)
   const activeXSearch = useChatPrefs((s) => s.activeXSearch)
   const setActiveXSearch = useChatPrefs((s) => s.setActiveXSearch)
+  const activeCodeExecution = useChatPrefs((s) => s.activeCodeExecution)
+  const setActiveCodeExecution = useChatPrefs((s) => s.setActiveCodeExecution)
   const webEnabled = activeWebSearch ?? effectiveWebSearchEnabled(model)
   const xEnabled = activeXSearch ?? effectiveXSearchEnabled(model)
+  const codeExecutionEnabled = activeCodeExecution ?? effectiveCodeExecutionEnabled(model)
   return (
     <div className="shrink-0 space-y-0.5 p-1.5">
       {showWebSearch && (
-        <SearchToolToggleRow
+        <ToolToggleRow
           label="联网搜索"
           icon={<Globe className="h-4 w-4" />}
           enabled={webEnabled}
@@ -253,7 +292,7 @@ function SearchToolsSection({
         />
       )}
       {showXSearch && (
-        <SearchToolToggleRow
+        <ToolToggleRow
           label="X 搜索"
           icon={<XLogo className="h-3.5 w-3.5" />}
           enabled={xEnabled}
@@ -261,6 +300,20 @@ function SearchToolsSection({
           onToggle={() => setActiveXSearch(!xEnabled)}
           sheet={sheet}
           testId="x-search-toggle"
+        />
+      )}
+      {showCodeExecution && (
+        <ToolToggleRow
+          label="代码执行"
+          icon={<TerminalIcon className="h-4 w-4" />}
+          enabled={codeExecutionEnabled}
+          overridden={activeCodeExecution !== null}
+          onToggle={() => setActiveCodeExecution(!codeExecutionEnabled)}
+          sheet={sheet}
+          testId="code-execution-toggle"
+          unavailableReason={
+            codeExecutionPausedByDocument ? '对话中包含文档，此模型无法同时运行代码' : undefined
+          }
         />
       )}
     </div>
@@ -327,11 +380,13 @@ function MenuSections({
   groups,
   model,
   sheet,
+  codeExecutionPausedByDocument,
 }: {
   models: ModelDTO[]
   groups: ModelGroupDTO[]
   model: ModelDTO | undefined
   sheet: boolean
+  codeExecutionPausedByDocument: boolean
 }) {
   const activeModelId = useChatPrefs((s) => s.activeModelId)
   const selectModel = useChatPrefs((s) => s.selectModel)
@@ -349,6 +404,9 @@ function MenuSections({
   )
   const showWebSearch = Boolean(model && supportsSearchTools && model.capabilities.web_search)
   const showXSearch = Boolean(model && supportsSearchTools && model.capabilities.x_search)
+  const showCodeExecution = Boolean(
+    model && modelKindSupportsCodeExecution(model.kind) && model.capabilities.code_execution,
+  )
 
   return (
     <>
@@ -369,14 +427,16 @@ function MenuSections({
                 <ReasoningSection model={model!} />
               </>
             )}
-            {(showWebSearch || showXSearch) && (
+            {(showWebSearch || showXSearch || showCodeExecution) && (
               <>
                 <Divider />
-                <SearchToolsSection
+                <ToolSwitchesSection
                   model={model!}
                   sheet={sheet}
                   showWebSearch={showWebSearch}
                   showXSearch={showXSearch}
+                  showCodeExecution={showCodeExecution}
+                  codeExecutionPausedByDocument={codeExecutionPausedByDocument}
                 />
               </>
             )}
@@ -394,11 +454,16 @@ function MenuSections({
 }
 
 /**
- * 聚合选择器：模型 + 推理强度 + 联网搜索 / X 搜索（图片模型则为生图参数）收进一个菜单。
+ * 聚合选择器：模型 + 推理强度 + 联网搜索 / X 搜索 / 代码执行（图片模型则为生图参数）收进一个菜单。
  * 桌面端为锚定弹层（输入框内向上、顶栏向下，空间不足自动翻转；新对话居中时向左侧弹）；
  * 移动端为底部弹层（portal 到 body，遮罩 + 安全区内边距 + 更大的触控行高）。
  */
-export function ModelControlMenu({ placement, align, variant }: Props) {
+export function ModelControlMenu({
+  placement,
+  align,
+  variant,
+  codeExecutionPausedByDocument,
+}: Props) {
   const { data: models } = useModels()
   const { data: groups } = useModelGroups()
   const activeModelId = useChatPrefs((s) => s.activeModelId)
@@ -660,7 +725,13 @@ export function ModelControlMenu({ placement, align, variant }: Props) {
                     : 'top',
             }}
           >
-            <MenuSections models={models} groups={groups ?? []} model={model} sheet={false} />
+            <MenuSections
+              models={models}
+              groups={groups ?? []}
+              model={model}
+              sheet={false}
+              codeExecutionPausedByDocument={codeExecutionPausedByDocument}
+            />
           </div>
         </div>
       )}
@@ -687,7 +758,13 @@ export function ModelControlMenu({ placement, align, variant }: Props) {
               <div className="flex shrink-0 justify-center pb-0.5 pt-2.5">
                 <span className="h-1 w-9 rounded-full bg-neutral-300 dark:bg-neutral-600" />
               </div>
-              <MenuSections models={models} groups={groups ?? []} model={model} sheet />
+              <MenuSections
+                models={models}
+                groups={groups ?? []}
+                model={model}
+                sheet
+                codeExecutionPausedByDocument={codeExecutionPausedByDocument}
+              />
             </div>
           </div>,
           document.body,

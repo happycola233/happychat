@@ -71,6 +71,7 @@ beforeEach(async () => {
         reasoning: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: false,
         artifacts: false,
       },

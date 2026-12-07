@@ -17,6 +17,7 @@ export type RequestModelConfig = Pick<
   | 'replayProviderContext'
   | 'defaultWebSearch'
   | 'defaultXSearch'
+  | 'defaultCodeExecution'
 >
 
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -24,18 +25,16 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * 原生协议（Anthropic / Gemini）的 tools 直接取自高级 JSON 模板：联网类条目随联网开关整体
- * 启停，其余工具原样下发。显式空数组表示不下发任何工具；只是关闭联网而无剩余工具时省略字段。
+ * 原生协议（Anthropic / Gemini）的 tools 直接取自高级 JSON 模板：受开关管理的条目（联网、代码执行）
+ * 随对应开关整体启停，其余工具原样下发。显式空数组表示不下发任何工具；
+ * 只是开关关闭导致没有剩余工具时省略字段。
  */
-export function toolsGatedByWebToggle(
+export function toolsGatedBySwitches(
   configuredTools: unknown,
-  webEnabled: boolean,
-  isWebTool: (tool: Record<string, unknown>) => boolean,
+  isToolEnabled: (tool: Record<string, unknown>) => boolean,
 ): Record<string, unknown>[] | undefined {
   if (!Array.isArray(configuredTools)) return undefined
-  const tools = configuredTools
-    .filter(isPlainObject)
-    .filter((tool) => webEnabled || !isWebTool(tool))
+  const tools = configuredTools.filter(isPlainObject).filter(isToolEnabled)
   return tools.length > 0 || configuredTools.length === 0 ? tools : undefined
 }
 

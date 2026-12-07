@@ -32,6 +32,7 @@ export interface InferredModelDefaults {
   hardParams: ModelHardParams
   defaultWebSearch: boolean
   defaultXSearch: boolean
+  defaultCodeExecution: boolean
   replayProviderContext: boolean
 }
 
@@ -60,6 +61,7 @@ export function inferModelDefaults(
         file_input: anthropicCapabilities?.pdf_input?.supported ?? true,
         web_search: true,
         x_search: false,
+        code_execution: true,
         image_generation: false,
         reasoning: profile.preferredThinkingType !== null,
         artifacts: true,
@@ -76,6 +78,7 @@ export function inferModelDefaults(
       ),
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: true,
       // thinking 签名、redacted_thinking 与搜索密文必须原样回传才能继续多轮上下文。
       replayProviderContext: true,
     }
@@ -90,6 +93,7 @@ export function inferModelDefaults(
         file_input: true,
         web_search: true,
         x_search: false,
+        code_execution: true,
         image_generation: false,
         reasoning: true,
         artifacts: true,
@@ -101,6 +105,7 @@ export function inferModelDefaults(
       hardParams: createGeminiDefaultHardParams(),
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: true,
       // 思考签名与工具调用 steps 必须原样回传，无状态多轮才能延续上下文。
       replayProviderContext: true,
     }
@@ -114,6 +119,7 @@ export function inferModelDefaults(
         file_input: false,
         web_search: false,
         x_search: false,
+        code_execution: false,
         image_generation: true,
         reasoning: false,
         artifacts: false,
@@ -124,6 +130,7 @@ export function inferModelDefaults(
       hardParams: {},
       defaultWebSearch: false,
       defaultXSearch: false,
+      defaultCodeExecution: false,
       replayProviderContext: false,
     }
   }
@@ -143,6 +150,7 @@ export function inferModelDefaults(
       file_input: true,
       web_search: true,
       x_search: xSearch,
+      code_execution: false,
       image_generation: false,
       reasoning,
       artifacts: true,
@@ -155,6 +163,7 @@ export function inferModelDefaults(
     hardParams: reasoning ? { reasoning: { summary: 'auto' } } : {},
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: false,
     replayProviderContext: false,
   }
 }

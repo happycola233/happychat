@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
       file_input: false,
       web_search: false,
       x_search: false,
+      code_execution: false,
       image_generation: false,
       reasoning: false,
     },
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     defaultEffort: null as string | null,
     defaultWebSearch: false,
     defaultXSearch: false,
+    defaultCodeExecution: false,
     defaultParams: null as ModelParams | null,
   },
 }))
@@ -72,7 +74,14 @@ describe('ModelControlMenu size transition', () => {
   })
 
   it('transitions desktop width and height while keeping the mobile sheet height-only', () => {
-    renderToStaticMarkup(<ModelControlMenu placement="up" align="end" variant="composer" />)
+    renderToStaticMarkup(
+      <ModelControlMenu
+        placement="up"
+        align="end"
+        variant="composer"
+        codeExecutionPausedByDocument={false}
+      />,
+    )
 
     expect(mocks.sizeTransition).toHaveBeenCalledTimes(2)
     expect(mocks.sizeTransition.mock.calls.map((call) => [call[1], call[2]])).toEqual([
@@ -87,7 +96,12 @@ describe('ModelControlMenu size transition', () => {
     mocks.activeEffort = 'removed-level'
 
     const html = renderToStaticMarkup(
-      <ModelControlMenu placement="up" align="end" variant="composer" />,
+      <ModelControlMenu
+        placement="up"
+        align="end"
+        variant="composer"
+        codeExecutionPausedByDocument={false}
+      />,
     )
     expect(html).toContain('选择推理强度')
     expect(html).toContain('推理强度：请选择')
@@ -104,7 +118,12 @@ describe('ModelControlMenu size transition', () => {
       if (source === 'defaultParams') mocks.model.defaultParams = { reasoning_effort: 'none' }
 
       const html = renderToStaticMarkup(
-        <ModelControlMenu placement="up" align="end" variant="composer" />,
+        <ModelControlMenu
+          placement="up"
+          align="end"
+          variant="composer"
+          codeExecutionPausedByDocument={false}
+        />,
       )
       expect(html).toContain('推理强度：不推理（none）')
       expect(html).not.toContain('选择推理强度')
@@ -119,7 +138,12 @@ describe('ModelControlMenu size transition', () => {
     mocks.model.defaultXSearch = true
 
     const html = renderToStaticMarkup(
-      <ModelControlMenu placement="up" align="end" variant="composer" />,
+      <ModelControlMenu
+        placement="up"
+        align="end"
+        variant="composer"
+        codeExecutionPausedByDocument={false}
+      />,
     )
 
     expect(html).not.toContain('aria-label="联网已开启"')
@@ -133,7 +157,12 @@ describe('ModelControlMenu size transition', () => {
     mocks.model.defaultXSearch = true
 
     const html = renderToStaticMarkup(
-      <ModelControlMenu placement="up" align="end" variant="composer" />,
+      <ModelControlMenu
+        placement="up"
+        align="end"
+        variant="composer"
+        codeExecutionPausedByDocument={false}
+      />,
     )
 
     expect(html).toContain('aria-label="联网已开启"')

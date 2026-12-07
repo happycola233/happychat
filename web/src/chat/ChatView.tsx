@@ -22,6 +22,7 @@ import type {
   MessageDTO,
 } from '@shared/types/api'
 import type { ContentPart, ModelParams } from '@shared/types/domain'
+import { codeExecutionConflictsWithDocuments } from '@shared/util/codeExecution'
 import { imageModelProfile, resolveImageOptions } from '@shared/util/imageOptions'
 import {
   effectiveReasoningEffort,
@@ -83,13 +84,19 @@ import {
 } from './scrollAnchor'
 import { resolveAutoFollowAfterScroll, type ScrollMetrics } from './scrollFollow'
 import { getConversationRunPrefs } from './runPrefs'
+import { nextRequestHasDocument } from './codeExecutionAvailability'
 import { cacheRunResult, type RunResult } from './runCache'
 import { MessageQueue } from './MessageQueue'
 import { useMessageQueueSync } from './messageQueueSync'
 import { changeMessageQueue } from '../api/messageQueues'
 import type { MessageQueueAction } from '@shared/schemas/message-queue'
 import { useMessageQueue } from '../store/messageQueue'
-import { composerDraftKey, restoreFailedComposerDraft } from '../store/composerDrafts'
+import {
+  composerDraftKey,
+  EMPTY_DRAFT_UPLOADS,
+  restoreFailedComposerDraft,
+  useComposerDrafts,
+} from '../store/composerDrafts'
 import { createRandomUuid } from '../lib/randomUuid'
 import type { SendMessageInput } from '@shared/schemas/chat'
 import { ActiveRunRecoveryGate } from './activeRunRecovery'
@@ -151,6 +158,7 @@ export default function ChatView() {
   const activeModelId = useChatPrefs((s) => s.activeModelId)
   const activeWebSearch = useChatPrefs((s) => s.activeWebSearch)
   const activeXSearch = useChatPrefs((s) => s.activeXSearch)
+  const activeCodeExecution = useChatPrefs((s) => s.activeCodeExecution)
   const activeEffort = useChatPrefs((s) => s.activeEffort)
   const imageOptions = useChatPrefs((s) => s.imageOptions)
   const setActiveModel = useChatPrefs((s) => s.setActiveModel)
@@ -270,6 +278,21 @@ export default function ChatView() {
 
   const allMessages = detail?.messages ?? []
   const messages = detail ? buildPath(allMessages, detail.conversation.activeLeafId) : []
+  const draftUploads = useComposerDrafts((s) => s.byKey[draftKey]?.uploads ?? EMPTY_DRAFT_UPLOADS)
+  const contextSelection = useContextSelection((s) => (id ? s.byConversation[id] : undefined))
+  // 该模型无法在带文档的请求里运行代码：菜单据此把开关置灰并说明原因，而不是静默不下发。
+  const codeExecutionPausedByDocument = useMemo(
+    () =>
+      codeExecutionConflictsWithDocuments(model?.kind) &&
+      nextRequestHasDocument({
+        draftUploads,
+        path: detail ? buildPath(detail.messages, detail.conversation.activeLeafId) : [],
+        allMessages: detail?.messages ?? [],
+        policy: detail?.conversation.contextPolicy ?? null,
+        selection: contextSelection,
+      }),
+    [model?.kind, draftUploads, detail, contextSelection],
+  )
   const latestImageSource = model?.kind === 'image' ? latestGeneratedImageSource(messages) : null
   const streaming = stream?.status === 'streaming'
 
@@ -655,6 +678,7 @@ export default function ChatView() {
         modelId: conversationDetail?.lastModelId,
         webSearch: conversationDetail?.lastParams?.web_search,
         xSearch: conversationDetail?.lastParams?.x_search,
+        codeExecution: conversationDetail?.lastParams?.code_execution,
         effort: conversationDetail?.lastParams?.reasoning_effort ?? null,
       })
       // 等详情到达后再标记已恢复；离开正在加载的会话也会触发下一次恢复。
@@ -786,6 +810,7 @@ export default function ChatView() {
       if (model?.kind !== 'chat') {
         if (activeWebSearch !== null) p.web_search = activeWebSearch
         if (activeXSearch !== null) p.x_search = activeXSearch
+        if (activeCodeExecution !== null) p.code_execution = activeCodeExecution
       }
       // 显式发送界面高亮的档位，避免管理员默认值变更后本次请求悄悄换档。
       if (effectiveEffort) p.reasoning_effort = effectiveEffort
@@ -959,6 +984,7 @@ export default function ChatView() {
       modelId: message.input.modelId,
       webSearch: message.input.params?.web_search,
       xSearch: message.input.params?.x_search,
+      codeExecution: message.input.params?.code_execution,
       effort: message.input.params?.reasoning_effort,
     })
     if (message.input.params?.image)
@@ -1116,7 +1142,12 @@ export default function ChatView() {
             {/* 移动端：聚合模型选择器留在顶栏（桌面端在输入框内）。 */}
             {isMobile && (
               <div className="pointer-events-auto">
-                <ModelControlMenu placement="down" align="start" variant="header" />
+                <ModelControlMenu
+                  placement="down"
+                  align="start"
+                  variant="header"
+                  codeExecutionPausedByDocument={codeExecutionPausedByDocument}
+                />
               </div>
             )}
             <div className="pointer-events-auto relative ml-auto flex items-center gap-1">
@@ -1377,6 +1408,7 @@ export default function ChatView() {
                   placement={heroComposer ? 'left' : 'up'}
                   align="end"
                   variant="composer"
+                  codeExecutionPausedByDocument={codeExecutionPausedByDocument}
                 />
               ) : undefined
             }

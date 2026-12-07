@@ -16,6 +16,7 @@ const capabilities = {
   file_input: false,
   web_search: false,
   x_search: false,
+  code_execution: false,
   image_generation: false,
   reasoning: false,
   artifacts: false,
@@ -123,7 +124,9 @@ describe('额度策略导入导出', () => {
     expect(rules[1]).toMatchObject({ metric: 'images', priority: 0 })
     expect(rules.slice(2)).toEqual(additionalRules)
     const exported = await transfer.exportQuotaConfig(['p-free'])
-    expect(exported.policies[0]?.rules?.map((rule) => rule.id)).toEqual(rules.map((rule) => rule.id))
+    expect(exported.policies[0]?.rules?.map((rule) => rule.id)).toEqual(
+      rules.map((rule) => rule.id),
+    )
   })
 
   it('同名模型必须用 ID 引用，任一条出错整份不生效', async () => {

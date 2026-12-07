@@ -392,6 +392,10 @@ export const models = sqliteTable(
     defaultWebSearch: integer('default_web_search', { mode: 'boolean' }).notNull().default(false),
     // X 搜索（xAI x_search）默认开关；与联网搜索相互独立。
     defaultXSearch: integer('default_x_search', { mode: 'boolean' }).notNull().default(false),
+    // 服务端代码执行（Anthropic / Gemini 原生协议）默认开关。
+    defaultCodeExecution: integer('default_code_execution', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     sort: integer('sort').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

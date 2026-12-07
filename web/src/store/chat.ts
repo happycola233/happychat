@@ -6,8 +6,9 @@ import type { ImageOptions, ReasoningEffort } from '@shared/types/domain'
  * 编排器偏好：区分「固定默认（持久化）」与「当前会话临时值（不持久化）」。
  * - 仅在选择器中手动选模型时更新固定默认；会话恢复、失效回退和图片编辑只临时生效。
  * - 联网/思考的选择只是「临时用一次」（active）；思考可点固定按钮设为默认（pinnedEffort）。
- * - activeWebSearch / activeXSearch=null 表示沿用当前模型的管理员默认值，避免新会话显式覆盖为 false。
- * - 打开会话时由 ChatView 调 resetActive，从该会话最近一次的模型/联网/X 搜索/思考恢复。
+ * - activeWebSearch / activeXSearch / activeCodeExecution=null 表示沿用当前模型的管理员默认值，
+ *   避免新会话显式覆盖为 false。
+ * - 打开会话时由 ChatView 调 resetActive，从该会话最近一次的模型/联网/X 搜索/代码执行/思考恢复。
  * - imageOptions 只记录用户主动改过的生图参数（持久化）；未出现的键沿用管理员默认与内置默认，
  *   生效值由 resolveImageOptions 按当前模型解析。
  */
@@ -20,6 +21,7 @@ interface ChatPrefs {
   activeModelId: string | null
   activeWebSearch: boolean | null
   activeXSearch: boolean | null
+  activeCodeExecution: boolean | null
   activeEffort: ReasoningEffort | null
 
   /** 选择器中的手动选模：临时生效并更新固定默认（新会话沿用）。 */
@@ -30,6 +32,7 @@ interface ChatPrefs {
   reconcileActiveModel: (models: readonly { id: string }[]) => void
   setActiveWebSearch: (v: boolean) => void
   setActiveXSearch: (v: boolean) => void
+  setActiveCodeExecution: (v: boolean) => void
   /** 临时设置推理强度（不固定）。 */
   setActiveEffort: (e: ReasoningEffort | null) => void
   /** 把某推理强度设为固定默认（再次点击同值取消固定）。 */
@@ -39,6 +42,7 @@ interface ChatPrefs {
     modelId?: string | null
     webSearch?: boolean
     xSearch?: boolean
+    codeExecution?: boolean
     effort?: ReasoningEffort | null
   }) => void
 
@@ -57,6 +61,7 @@ export const useChatPrefs = create<ChatPrefs>()(
       activeModelId: null,
       activeWebSearch: null,
       activeXSearch: null,
+      activeCodeExecution: null,
       activeEffort: null,
 
       selectModel: (id) => set({ activeModelId: id, pinnedModelId: id }),
@@ -70,13 +75,15 @@ export const useChatPrefs = create<ChatPrefs>()(
       },
       setActiveWebSearch: (v) => set({ activeWebSearch: v }),
       setActiveXSearch: (v) => set({ activeXSearch: v }),
+      setActiveCodeExecution: (v) => set({ activeCodeExecution: v }),
       setActiveEffort: (e) => set({ activeEffort: e }),
       pinEffort: (e) => set({ pinnedEffort: get().pinnedEffort === e ? null : e }),
-      resetActive: ({ modelId, webSearch, xSearch, effort }) =>
+      resetActive: ({ modelId, webSearch, xSearch, codeExecution, effort }) =>
         set((s) => ({
           activeModelId: modelId ?? s.pinnedModelId,
           activeWebSearch: webSearch ?? null,
           activeXSearch: xSearch ?? null,
+          activeCodeExecution: codeExecution ?? null,
           activeEffort: effort ?? s.pinnedEffort,
         })),
 
