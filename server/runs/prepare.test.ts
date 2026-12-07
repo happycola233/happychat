@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { primaryBody } from '../testing/model-routes'
 import { DEFAULT_CONTEXT_POLICY } from '@shared/util/contextPolicy'
@@ -158,10 +159,10 @@ async function createImageAttachment(
   mime = 'image/png',
   filename = 'reference.png',
   messageId?: string,
+  bytes = Buffer.from('image-bytes'),
 ) {
   const n = fixtureSeq++
   const attachmentId = `attachment-${n}`
-  const bytes = Buffer.from('image-bytes')
   const storagePath = storage.saveUpload(userId, attachmentId, filename, mime, bytes)
 
   await dbClient.db.insert(schema.attachments).values({
@@ -281,7 +282,7 @@ describe('上下文优化请求链路', () => {
         .set({ contextPolicy })
         .where(eq(schema.conversations.id, first.conversation.id))
       const current = await createImageAttachment(userId, 'image/png', 'current.png')
-      const read = vi.spyOn(storage, 'toDataUrl')
+      const read = vi.spyOn(storage, 'readUploadAsDataUrl')
       try {
         const second = assertPrepared(
           await prepare.prepareRun({
@@ -389,7 +390,7 @@ describe('上下文优化请求链路', () => {
         }),
       )
       const contextAttachments = { include: [old.attachmentId], exclude: [] }
-      const read = vi.spyOn(storage, 'toDataUrl')
+      const read = vi.spyOn(storage, 'readUploadAsDataUrl')
       try {
         const edited = assertPrepared(
           await prepare.prepareRun({
@@ -688,6 +689,62 @@ describe('prepareRun active leaf', () => {
     expect(primaryBody(result).system).toEqual(
       expect.stringContaining('<runtime_context_protocol>'),
     )
+  })
+
+  it('Anthropic 发送和重试时按实际编码声明误标为 JPEG 的 PNG', async () => {
+    const { userId, modelId } = await createRunnableModel({
+      kind: 'anthropic',
+      defaultParams: { max_output_tokens: 1024 },
+      capabilities: {
+        vision: true,
+        file_input: false,
+        web_search: false,
+        x_search: false,
+        code_execution: false,
+        image_generation: false,
+        reasoning: false,
+        artifacts: false,
+      },
+    })
+    const png = await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const attachment = await createImageAttachment(
+      userId,
+      'image/jpeg',
+      'clipboard.jpg',
+      undefined,
+      png,
+    )
+    const first = assertPrepared(
+      await prepare.prepareRun({
+        userId,
+        modelId,
+        text: '描述这张图片',
+        attachments: [{ ...attachment, kind: 'image' }],
+      }),
+    )
+    const retried = await prepare.prepareRegenerate({
+      userId,
+      assistantMessageId: first.assistantMessage.id,
+    })
+    if (!retried.ok) throw new Error(retried.message)
+
+    for (const result of [first, retried]) {
+      expect(primaryBody(result).messages).toMatchObject([
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: expect.stringContaining('<runtime_context>') },
+            { type: 'text', text: '描述这张图片' },
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') },
+            },
+          ],
+        },
+      ])
+    }
   })
 
   it('Anthropic 请求体校验失败时不创建 assistant、run 或改动 active leaf', async () => {

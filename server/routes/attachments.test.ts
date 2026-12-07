@@ -113,7 +113,7 @@ describe('chat attachment compression preference', () => {
     }
   })
 
-  it('关闭后按原图保存，设置重新读取仍为关闭，再打开后恢复压缩', async () => {
+  it('关闭压缩时按实际格式保存原图，再打开后恢复压缩', async () => {
     for (const enabled of [false, true]) {
       const update = await app.request('/api/auth/settings', {
         method: 'PUT',
@@ -124,7 +124,7 @@ describe('chat attachment compression preference', () => {
       const settings = await app.request('/api/auth/settings', { headers: { Cookie: cookie } })
       const persistedSettings = (await settings.json()) as { settings: UserSettingsDTO }
       expect(persistedSettings.settings.preferences.compressUploadedImages).toBe(enabled)
-      const attachment = await upload(png, 'original.png', 'image/png')
+      const attachment = await upload(png, 'original.jpg', 'image/jpeg')
       expect(attachment.mime).toBe(enabled ? 'image/webp' : 'image/png')
       if (!enabled) {
         expect(attachment).toMatchObject({ filename: 'original.png', byteSize: png.length })
@@ -133,7 +133,14 @@ describe('chat attachment compression preference', () => {
           .from(schema.attachments)
           .where(eq(schema.attachments.id, attachment.id))
           .get()!
+        expect(row).toMatchObject({ filename: 'original.png', mime: 'image/png' })
+        expect(row.storagePath).toMatch(/\.png$/)
         expect(readFileSync(row.storagePath)).toEqual(png)
+        const download = await app.request(`/api/attachments/${attachment.id}`, {
+          headers: { Cookie: cookie },
+        })
+        expect(download.headers.get('content-type')).toBe('image/png')
+        expect(Buffer.from(await download.arrayBuffer())).toEqual(png)
       }
     }
   })

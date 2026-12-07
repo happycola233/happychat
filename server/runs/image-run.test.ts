@@ -457,6 +457,27 @@ describe('runImageEngine audit outcome', () => {
     ])
   })
 
+  it('stores the detected PNG format when the upstream labels it JPEG', async () => {
+    const fixture = await createFixture()
+    providerMocks.createImage.mockResolvedValue({
+      data: [{ b64_json: 'iVBORw0KGgo=' }],
+      output_format: 'jpeg',
+    })
+
+    await runOnSingleRoute(dbClient.db, schema, imageRun.runImageEngine, {
+      ...fixture,
+      body: { prompt: 'synthetic fixture', output_format: 'jpeg' },
+      abortController: new AbortController(),
+    })
+
+    const attachment = dbClient.db
+      .select()
+      .from(schema.attachments)
+      .where(eq(schema.attachments.messageId, fixture.assistantMessage.id))
+      .get()
+    expect(attachment).toMatchObject({ mime: 'image/png', filename: 'generated-1.png' })
+  })
+
   it('stores GIF output as one animated image that cannot be edited again', async () => {
     const fixture = await createFixture()
     fixture.model.pricing = { imageGeneration: { mode: 'per_image', price: 0.04 } }

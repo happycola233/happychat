@@ -1,10 +1,18 @@
+import { extname } from 'node:path'
 import { Hono } from 'hono'
 import { and, eq } from 'drizzle-orm'
-import { isImageMime, isOfficePdfSource, uploadMime } from '@shared/util/fileTypes'
+import {
+  IMAGE_MIME_BY_EXTENSION,
+  isImageMime,
+  isOfficePdfSource,
+  uploadMime,
+} from '@shared/util/fileTypes'
 import { db } from '../db/client'
 import { attachments } from '../db/schema'
 import { requireUser } from '../auth/middleware'
 import { newId } from '../lib/id'
+import { detectRasterImageFormat } from '../lib/image-format'
+import { withFileExtension } from '../lib/upload-content'
 import { readUpload, removeUploadStrict, saveUpload, sha256 } from '../storage/files'
 import type { AppEnv } from '../http/types'
 import { attachmentSecurityHeaders } from '../http/attachment-headers'
@@ -40,8 +48,8 @@ attachmentRoutes.post('/', async (c) => {
   }
 
   const originalFilename = file.name || 'file'
-  const originalMime = uploadMime(originalFilename, file.type)
-  if (!originalMime) {
+  const inferredMime = uploadMime(originalFilename, file.type)
+  if (!inferredMime) {
     return c.json(
       {
         error: {
@@ -53,17 +61,23 @@ attachmentRoutes.post('/', async (c) => {
     )
   }
 
-  const kind = isImageMime(originalMime) ? 'image' : 'file'
+  const kind = isImageMime(inferredMime) ? 'image' : 'file'
   if (file.size === 0) {
     return c.json({ error: { message: '文件为空', code: 'empty' } }, 400)
   }
 
+  const originalBytes = Buffer.from(await file.arrayBuffer())
+  const imageFormat = kind === 'image' ? detectRasterImageFormat(originalBytes) : null
+  const originalExtension = extname(originalFilename).toLowerCase()
   const original = {
-    buffer: Buffer.from(await file.arrayBuffer()),
-    filename: originalFilename,
-    mime: originalMime,
+    buffer: originalBytes,
+    filename:
+      imageFormat && IMAGE_MIME_BY_EXTENSION[originalExtension] !== imageFormat.mime
+        ? withFileExtension(originalFilename, imageFormat.extension)
+        : originalFilename,
+    mime: imageFormat?.mime ?? inferredMime,
   }
-  const { compressImage, convertToPdf } = await uploadConversions(user.id, originalMime)
+  const { compressImage, convertToPdf } = await uploadConversions(user.id, original.mime)
   // 图片压缩很快，在请求内完成；文档转 PDF 可能要数十秒，先保存原文件，落库后再在后台转换，
   // 用户无需等待即可发送（发送时由 prepareRun 等待转换结束）。
   const { buffer, filename, mime } = compressImage ? await compressChatImage(original) : original

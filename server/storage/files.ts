@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
-import { IMAGE_MIME_BY_EXTENSION } from '@shared/util/fileTypes'
+import { IMAGE_MIME_BY_EXTENSION, isImageMime } from '@shared/util/fileTypes'
 import { env } from '../env'
+import { detectRasterImageFormat } from '../lib/image-format'
 
 const uploadsDir = join(env.DATA_DIR, 'uploads')
 
@@ -159,8 +160,13 @@ export function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex')
 }
 
-/** 把本地文件读成 data URL（请求构建时用于内联给上游）。 */
-export function toDataUrl(storagePath: string, mime: string): string {
-  const b64 = readFileSync(storagePath).toString('base64')
-  return `data:${mime};base64,${b64}`
+/** 读取模型请求用的内联附件，按实际字节纠正历史图片记录中的 MIME。 */
+export function readUploadAsDataUrl(
+  storagePath: string,
+  mime: string,
+): { mime: string; dataUrl: string } {
+  const buffer = readUpload(storagePath)
+  const imageFormat = isImageMime(mime) ? detectRasterImageFormat(buffer) : null
+  const resolvedMime = imageFormat?.mime ?? mime
+  return { mime: resolvedMime, dataUrl: `data:${resolvedMime};base64,${buffer.toString('base64')}` }
 }

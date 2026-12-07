@@ -1,5 +1,6 @@
 import { defaultTreeAdapter, parse } from 'parse5'
 import type { DefaultTreeAdapterTypes } from 'parse5'
+import { detectRasterImageFormat } from '../lib/image-format'
 
 /**
  * 从网站首页解析展示用的站点名与图标候选（纯函数，便于单测）。
@@ -133,15 +134,8 @@ export function decodeHtml(body: Buffer, contentType: string): string {
 /** 按文件内容识别图标格式；站点把 HTML 错误页当图标返回时得到 null。 */
 export function sniffImageMime(body: Buffer): string | null {
   if (body.length < 4) return null
-  if (body[0] === 0x89 && body.subarray(1, 4).toString('latin1') === 'PNG') return 'image/png'
-  if (body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) return 'image/jpeg'
-  if (body.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
-  if (
-    body.subarray(0, 4).toString('latin1') === 'RIFF' &&
-    body.subarray(8, 12).toString('latin1') === 'WEBP'
-  ) {
-    return 'image/webp'
-  }
+  const imageFormat = detectRasterImageFormat(body)
+  if (imageFormat) return imageFormat.mime
   if (body[0] === 0 && body[1] === 0 && body[2] === 1 && body[3] === 0) return 'image/x-icon'
   const text = body.subarray(0, 1024).toString('utf8').trimStart()
   if (text.startsWith('<svg') || (text.startsWith('<?xml') && text.includes('<svg'))) {

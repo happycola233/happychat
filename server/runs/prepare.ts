@@ -43,7 +43,7 @@ import {
   isSupportedFileInputMime,
   requiresNativeDocumentFormat,
 } from '@shared/util/fileTypes'
-import { toDataUrl, uploadFileExists } from '../storage/files'
+import { readUploadAsDataUrl, uploadFileExists } from '../storage/files'
 import type {
   ConvRow,
   ImageOperation,
@@ -241,8 +241,7 @@ async function resolveAttachments(
       // 生成的 SVG 不是视觉输入格式，作为上下文回放时跳过，避免上游拒绝整次请求。
       if (!mime || (a.kind === 'image' && !isImageMime(mime))) continue
       map.set(a.id, {
-        dataUrl: toDataUrl(a.storagePath, mime),
-        mime,
+        ...readUploadAsDataUrl(a.storagePath, mime),
         filename: a.filename,
         kind: a.kind,
       })
@@ -332,7 +331,7 @@ async function resolveImageUrls(parts: ContentPart[]): Promise<string[]> {
   return ids
     .map((id) => {
       const a = byId.get(id)
-      return a ? toDataUrl(a.storagePath, a.mime) : null
+      return a ? readUploadAsDataUrl(a.storagePath, a.mime).dataUrl : null
     })
     .filter((url): url is string => Boolean(url))
 }

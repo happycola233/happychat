@@ -3,6 +3,7 @@ import type { ImageGenerationDetails, ImageOptions } from '@shared/types/domain'
 import { db } from '../db/client'
 import { attachments, runEvents } from '../db/schema'
 import { newId } from '../lib/id'
+import { detectRasterImageFormat, RASTER_IMAGE_FORMATS } from '../lib/image-format'
 import { removeUpload, saveUpload, sha256 } from '../storage/files'
 
 export interface StoredGeneratedImage {
@@ -27,40 +28,26 @@ function cleanBase64(value: string): string {
   return value.replace(/\s/g, '')
 }
 
-const FORMAT_BY_OUTPUT: Record<string, { mime: string; ext: string }> = {
-  png: { mime: 'image/png', ext: 'png' },
-  jpeg: { mime: 'image/jpeg', ext: 'jpg' },
-  jpg: { mime: 'image/jpeg', ext: 'jpg' },
-  webp: { mime: 'image/webp', ext: 'webp' },
-  gif: { mime: 'image/gif', ext: 'gif' },
-  svg: { mime: 'image/svg+xml', ext: 'svg' },
+const FORMAT_BY_OUTPUT: Record<string, { mime: string; extension: string }> = {
+  ...RASTER_IMAGE_FORMATS,
+  jpg: RASTER_IMAGE_FORMATS.jpeg,
+  svg: { mime: 'image/svg+xml', extension: '.svg' },
 }
 
 function imageFormatFromBuffer(
-  buf: Buffer,
+  buffer: Buffer,
   outputFormat?: string | null,
-): { mime: string; ext: string } {
+): { mime: string; extension: string } {
+  // 兼容上游回显的 output_format 与实际图片不同的情况，优先使用位图签名。
+  const detected = detectRasterImageFormat(buffer)
+  if (detected) return detected
+
   const declared = FORMAT_BY_OUTPUT[outputFormat?.trim().toLowerCase() ?? '']
   if (declared) return declared
-
-  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-    return FORMAT_BY_OUTPUT.png!
-  }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return FORMAT_BY_OUTPUT.jpeg!
-  }
-  if (
-    buf.length >= 12 &&
-    buf.toString('ascii', 0, 4) === 'RIFF' &&
-    buf.toString('ascii', 8, 12) === 'WEBP'
-  ) {
-    return FORMAT_BY_OUTPUT.webp!
-  }
-  if (buf.length >= 6 && buf.toString('ascii', 0, 4) === 'GIF8') return FORMAT_BY_OUTPUT.gif!
-  if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(buf.toString('utf8', 0, 256))) {
+  if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(buffer.toString('utf8', 0, 256))) {
     return FORMAT_BY_OUTPUT.svg!
   }
-  return FORMAT_BY_OUTPUT.png!
+  return RASTER_IMAGE_FORMATS.png
 }
 
 /** 将上游返回的 base64 生图保存为本站 attachment，并返回轻量引用。 */
@@ -71,7 +58,7 @@ export function storeGeneratedImageAttachment(args: StoreGeneratedImageArgs): St
   const format = imageFormatFromBuffer(buf, args.outputFormat)
   const id = newId()
   const prefix = args.filenamePrefix?.trim() || 'generated'
-  const filename = `${prefix}.${format.ext}`
+  const filename = `${prefix}${format.extension}`
   const storagePath = saveUpload(args.userId, id, filename, format.mime, buf)
 
   db.insert(attachments)

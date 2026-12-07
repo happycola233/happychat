@@ -54,11 +54,18 @@ describe('decodeHtml', () => {
 })
 
 describe('sniffImageMime', () => {
-  it('detects image formats by content', () => {
-    expect(sniffImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]))).toBe('image/png')
-    expect(sniffImageMime(Buffer.from([0, 0, 1, 0, 1]))).toBe('image/x-icon')
-    expect(sniffImageMime(Buffer.from('<?xml version="1.0"?><svg/>'))).toBe('image/svg+xml')
-    expect(sniffImageMime(Buffer.from('<!doctype html><title>404</title>'))).toBeNull()
+  it.each([
+    [Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png'],
+    [Buffer.from('ffd8ffe0', 'hex'), 'image/jpeg'],
+    [Buffer.from('GIF87a'), 'image/gif'],
+    [Buffer.from('GIF89a'), 'image/gif'],
+    [Buffer.from('RIFF0000WEBPVP8 '), 'image/webp'],
+    [Buffer.from([0, 0, 1, 0, 1]), 'image/x-icon'],
+    [Buffer.from('<?xml version="1.0"?><svg/>'), 'image/svg+xml'],
+    [Buffer.from('89504e470d', 'hex'), null],
+    [Buffer.from('<!doctype html><title>404</title>'), null],
+  ])('detects the MIME of %j as %s', (buffer, mime) => {
+    expect(sniffImageMime(buffer)).toBe(mime)
   })
 })
 
