@@ -494,7 +494,7 @@ async function getFileAttachmentMetadataById(
 
 export async function getConversationMessageDTOs(
   conversationId: string,
-  options: { includeCost?: boolean } = {},
+  options: { includeCost?: boolean; external?: boolean } = {},
 ): Promise<MessageDTO[]> {
   const rows = await getConversationMessages(conversationId)
   const includeCost = options.includeCost ?? (await getAppConfig()).showCost
@@ -504,15 +504,25 @@ export async function getConversationMessageDTOs(
     includeCost ? getMessageCostByMessageId(rows) : Promise.resolve(new Map<string, number>()),
     getFileAttachmentMetadataById(rows),
   ])
-  return rows.map((m) =>
-    toMessageDTO(
+  return rows.map((m) => {
+    const dto = toMessageDTO(
       m,
       timings.get(m.id) ?? null,
       m.modelId ? (modelLabels.get(m.modelId) ?? null) : null,
       costs.get(m.id) ?? null,
       fileAttachmentMetadata,
-    ),
-  )
+    )
+    // Google 搜索入口只给发起提问的用户展示，不进入公开快照或导出文件。
+    if (options.external) {
+      dto.processSteps = dto.processSteps.map((step) => {
+        if (step.kind !== 'search' || !step.action.googleSearchSuggestions) return step
+        const action = { ...step.action }
+        delete action.googleSearchSuggestions
+        return { ...step, action }
+      })
+    }
+    return dto
+  })
 }
 
 interface ConversationRunPreferenceRow {

@@ -100,7 +100,6 @@ async function runAnthropicAttempt(
   let errorCode: string | null = null
   let httpStatus: number | null = null
   let upstreamResponseId: string | null = null
-  let discardPartialOutput = false
   let refusalObserved = false
   /**
    * Anthropic 没有 Responses 的 message phase，text block 流出时无法预知其后是否还有工具调用。
@@ -235,7 +234,6 @@ async function runAnthropicAttempt(
     state = terminal.state
     incompleteReason = terminal.incompleteReason
     errorType = terminal.errorType
-    discardPartialOutput = terminal.discardPartialOutput
 
     if (terminal.errorType === 'tool_use') {
       errorMessage = '模型请求了本站不支持的客户端工具，生成已停止。'
@@ -269,15 +267,11 @@ async function runAnthropicAttempt(
   }
 
   if (refusalObserved) {
-    // 拒绝后即使断流或超时也丢弃部分输出，避免传输错误触发自动重试。
+    // 明确拒绝优先于后续断流或超时。保留可见内容，不回放本次私有签名。
     state = 'failed'
     errorType = 'refusal'
     errorCode = null
     errorMessage = '模型拒绝了此请求，请调整内容后重试。'
-    discardPartialOutput = true
-    text = ''
-    annotations.length = 0
-    processSteps.length = 0
     rawContent.length = 0
   }
 
@@ -290,8 +284,7 @@ async function runAnthropicAttempt(
     model: ctx.model,
     state,
     text,
-    ...(discardPartialOutput ? { content: [] } : {}),
-    processSteps: discardPartialOutput ? [] : processSteps,
+    processSteps,
     annotations,
     usage,
     incompleteReason,
@@ -301,7 +294,6 @@ async function runAnthropicAttempt(
     httpStatus,
     upstreamResponseId,
     providerReplayContext: truncatedWithUnresolvedToolUse ? null : replayContext(ctx, rawContent),
-    discardPartialOutput,
     startedAt,
     upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,
     persistEmit,

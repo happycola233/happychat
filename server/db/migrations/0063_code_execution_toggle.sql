@@ -6,5 +6,6 @@ SET `capabilities` = json_set(COALESCE(`capabilities`, '{}'), '$.code_execution'
 WHERE `kind` IN ('anthropic', 'gemini')
   AND EXISTS (
     SELECT 1 FROM json_each(`models`.`hard_params`, '$.tools') AS `tool`
-    WHERE json_extract(`tool`.`value`, '$.type') LIKE 'code_execution%'
+    WHERE `tool`.`type` = 'object'
+      AND json_extract(`tool`.`value`, '$.type') LIKE 'code_execution%'
   );

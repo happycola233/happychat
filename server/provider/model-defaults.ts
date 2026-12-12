@@ -54,6 +54,7 @@ export function inferModelDefaults(
     const profile = anthropicModelProfile(modelId, anthropicCapabilities)
     const allowedEfforts = anthropicReasoningEffortOptions(profile)
     const defaultEffort = anthropicDefaultReasoningEffort(profile)
+    const codeExecution = anthropicCapabilities?.code_execution?.supported ?? true
     return {
       kind: 'anthropic',
       capabilities: {
@@ -61,7 +62,7 @@ export function inferModelDefaults(
         file_input: anthropicCapabilities?.pdf_input?.supported ?? true,
         web_search: true,
         x_search: false,
-        code_execution: true,
+        code_execution: codeExecution,
         image_generation: false,
         reasoning: profile.preferredThinkingType !== null,
         artifacts: true,
@@ -78,7 +79,7 @@ export function inferModelDefaults(
       ),
       defaultWebSearch: false,
       defaultXSearch: false,
-      defaultCodeExecution: true,
+      defaultCodeExecution: codeExecution,
       // thinking 签名、redacted_thinking 与搜索密文必须原样回传才能继续多轮上下文。
       replayProviderContext: true,
     }

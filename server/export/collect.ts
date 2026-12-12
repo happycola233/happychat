@@ -56,7 +56,7 @@ export async function collectExportSource(
   if (!conv) return { ok: false, code: 'not_found' }
 
   const [dtos, rows] = await Promise.all([
-    getConversationMessageDTOs(conv.id),
+    getConversationMessageDTOs(conv.id, { external: true }),
     getConversationMessages(conv.id),
   ])
   const dtoById = new Map(dtos.map((d) => [d.id, d]))

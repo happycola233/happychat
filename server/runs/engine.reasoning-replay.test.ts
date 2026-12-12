@@ -735,7 +735,7 @@ describe('runEngine reasoning replay privacy and terminal handling', () => {
       totalTokens: 21,
     },
   ])(
-    '$label 作为失败终结，作废部分输出但保留 usage 与 response id',
+    '$label 归为失败，保留已展示的正文、用量和 response id',
     async ({ terminalEvent, refusalEvent, errorType, responseId, inputTokens, totalTokens }) => {
       const fixture = await createEngineFixture()
       vi.stubGlobal(
@@ -774,7 +774,7 @@ describe('runEngine reasoning replay privacy and terminal handling', () => {
       expect(storedRun).toMatchObject({ state: 'failed', upstreamResponseId: responseId })
       expect(storedMessage).toMatchObject({
         status: 'error',
-        content: [],
+        content: [{ type: 'output_text', text: '流式部分正文' }],
         inputTokens,
         totalTokens,
         providerReplayContext: null,
@@ -790,7 +790,7 @@ describe('runEngine reasoning replay privacy and terminal handling', () => {
       expect(errorLog).toMatchObject({ errorType })
       expect(emitted.at(-1)).toMatchObject({
         type: 'run.error',
-        data: { state: 'failed', discardPartialOutput: true },
+        data: { state: 'failed', code: errorType, text: '流式部分正文' },
       })
     },
   )

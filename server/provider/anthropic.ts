@@ -1,5 +1,9 @@
 import type { MessageUsage, ModelParams, UrlCitation } from '@shared/types/domain'
-import { anthropicModelProfile, hasAnthropicThinkingBudgetConflict } from '@shared/util/anthropic'
+import {
+  anthropicModelProfile,
+  hasAnthropicThinkingBudgetConflict,
+  supportsProgrammaticCalls,
+} from '@shared/util/anthropic'
 import { effectiveReasoningEffort } from '@shared/util/reasoning'
 import { effectiveCodeExecutionEnabled } from '@shared/util/codeExecution'
 import { isSupportedFileInputMime } from '@shared/util/fileTypes'
@@ -178,20 +182,23 @@ function isAnthropicCodeExecutionTool(tool: Record<string, unknown>): boolean {
 }
 
 /**
- * 沙箱关闭后，模板里只允许在代码中调用的工具（allowed_callers 仅含 code_execution_*）
- * 改为由模型直接调用：移除代码执行调用方，剩余为空时删掉字段，回到上游默认的 direct。
+ * 20260209 起联网工具省略 allowed_callers 会自动启用沙箱过滤。
+ * 关闭代码执行时必须显式指定 direct，同时保留自定义工具的其他调用方。
  */
 function withoutCodeExecutionCallers(tool: Record<string, unknown>): Record<string, unknown> {
-  if (!Array.isArray(tool.allowed_callers)) return tool
   const { allowed_callers: callers, ...rest } = tool
+  const webTool = isAnthropicWebTool(tool)
+  if (!Array.isArray(callers)) return webTool ? { ...tool, allowed_callers: ['direct'] } : tool
   const directCallers = callers.filter(
     (caller) => typeof caller !== 'string' || !caller.startsWith('code_execution_'),
   )
-  return directCallers.length > 0 ? { ...rest, allowed_callers: directCallers } : rest
+  if (directCallers.length) return { ...rest, allowed_callers: directCallers }
+  return webTool ? { ...rest, allowed_callers: ['direct'] } : rest
 }
 
 export interface BuildAnthropicBodyOptions {
   model: RequestModelConfig
+  upstreamModelId?: string | null
   messages: AnthropicMessage[]
   instructions: string | null
   userParams?: ModelParams | null
@@ -282,7 +289,12 @@ export function buildAnthropicBody(options: BuildAnthropicBodyOptions): Record<s
     if (isAnthropicCodeExecutionTool(tool)) return codeExecutionEnabled
     return true
   })
-  if (tools) body.tools = codeExecutionEnabled ? tools : tools.map(withoutCodeExecutionCallers)
+  if (tools) {
+    body.tools =
+      codeExecutionEnabled && supportsProgrammaticCalls(options.upstreamModelId ?? model.modelId)
+        ? tools
+        : tools.map(withoutCodeExecutionCallers)
+  }
   if (typeof body.max_tokens !== 'number') {
     throw new Error('Anthropic Messages API 必须配置 max_output_tokens（请求字段 max_tokens）')
   }

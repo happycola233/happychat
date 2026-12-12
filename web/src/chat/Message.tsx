@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { MessageCostDisplayDTO, MessageDTO } from '@shared/types/api'
 import type { UrlCitation } from '@shared/types/domain'
-import { trimPendingCitation, withCitationLinks } from '@shared/util/citations'
+import { AnswerContent, AnswerStopNotice } from './AnswerContent'
+import { GoogleSearchSuggestions } from './GoogleSearchSuggestions'
+import { isStandaloneImage, positionedImagesOf, withCodeImages } from './answerImages'
 import { incompleteRunMessage } from '@shared/util/incompleteRun'
+import { answerStopReason } from '@shared/util/runError'
 import {
   liveStepsFromPersisted,
   persistedReasoningStarted,
@@ -13,7 +16,6 @@ import { useModels } from '../hooks/useModels'
 import { useSettings } from '../store/settings'
 import { PendingReplyIndicator, UserMessageBody } from './MessageContent'
 import { textFromContent } from './contentText'
-import { Markdown } from './Markdown'
 import { ProcessTrack, type ProcessTrackStatus } from './ProcessTrack'
 import { AttachmentParts } from './Attachments'
 import { CopyMessageButton, MessageIconButton, MessageUsageStats } from './MessageMeta'
@@ -113,9 +115,14 @@ export function Message({
   const models = useModels().data
   const modelName =
     message.modelLabel ?? models?.find((m) => m.id === message.modelId)?.displayName ?? null
+  const images = useMemo(
+    () => (live ? (live.positionedImages ?? []) : positionedImagesOf(message.content)),
+    [live, message.content],
+  )
   const steps = useMemo(
-    () => (live ? live.processSteps : liveStepsFromPersisted(message.processSteps)),
-    [live, message.processSteps],
+    () =>
+      withCodeImages(live?.processSteps ?? liveStepsFromPersisted(message.processSteps), images),
+    [live?.processSteps, message.processSteps, images],
   )
   const annotations: readonly UrlCitation[] = live
     ? live.annotations
@@ -169,11 +176,12 @@ export function Message({
   const liveStreaming = live?.status === 'streaming'
   const streaming = live ? liveStreaming : message.status === 'streaming'
   const text = live ? live.text : textFromContent(message.content)
-  // 引用统一写成 `([主机名](url))` 后由 Markdown 换成引用胶囊；只影响显示，复制仍用原文。
-  const displayText = withCitationLinks(streaming ? trimPendingCitation(text) : text, annotations)
   const error =
     live?.error ?? (message.status === 'error' ? (message.errorMessage ?? '生成失败') : null)
   const errorDetail = live?.error ? live.errorDetail : message.errorDetail
+  const stopReason = error
+    ? answerStopReason(errorDetail?.errorType, errorDetail?.errorCode ?? live?.errorCode)
+    : null
   const interruption = live
     ? live.status === 'incomplete'
       ? incompleteRunMessage(live.incompleteReason)
@@ -183,8 +191,9 @@ export function Message({
       : null
   const hasAnswer =
     Boolean(text.trim()) ||
+    images.some((image) => image.placement.kind === 'inline') ||
     (live
-      ? live.imageGenerations.some((image) => image.status === 'done' && image.attachmentId)
+      ? live.imageGenerations.some((image) => image.attachmentId || image.previewAttachmentId)
       : message.content.some((part) => part.type === 'image_result'))
   const liveStopped = Boolean(live?.status === 'canceled' && !text)
   const persistedStopped = Boolean(
@@ -213,7 +222,7 @@ export function Message({
     : lastImageLive
   const hasLiveImage = Boolean(imageLive)
   const showPendingIndicator =
-    streaming && !text && !showProcessTrack && !hasLiveImage && !steps.length && !live?.retry
+    streaming && !hasAnswer && !showProcessTrack && !hasLiveImage && !steps.length && !live?.retry
 
   return (
     <CitationSourcesContext.Provider value={sourceMap}>
@@ -232,44 +241,49 @@ export function Message({
             autoExpand={defaultExpandReasoning}
           />
         )}
-        {error ? (
-          <RunErrorNotice
-            message={error}
-            detail={errorDetail}
-            onOpenContextSettings={onOpenContextSettings}
-          />
-        ) : null}
         {interruption && <RunInterruptionNotice message={interruption} hasAnswer={hasAnswer} />}
-        {imageLive ? (
-          <>
-            <ProgressiveImageStage
-              live={
-                !live && message.status !== 'streaming'
-                  ? {
-                      ...imageLive,
-                      status: message.status === 'complete' ? 'completed' : 'interrupted',
-                    }
-                  : imageLive
-              }
-              completedImages={
-                !live ? message.content.filter((part) => part.type === 'image_result') : undefined
-              }
-              onUseImageSource={onUseImageSource}
-            />
-            {text && <Markdown text={displayText} animate={streaming} />}
-          </>
-        ) : showPendingIndicator ? (
+        {imageLive && (
+          <ProgressiveImageStage
+            live={
+              !live && message.status !== 'streaming'
+                ? {
+                    ...imageLive,
+                    status: message.status === 'complete' ? 'completed' : 'interrupted',
+                  }
+                : imageLive
+            }
+            completedImages={!live ? message.content.filter(isStandaloneImage) : undefined}
+            onUseImageSource={onUseImageSource}
+          />
+        )}
+        {showPendingIndicator ? (
           <PendingReplyIndicator />
-        ) : text ? (
-          <Markdown text={displayText} animate={streaming} />
-        ) : null}
-        {!hasLiveImage && message.content.some((p) => p.type === 'image_result') && (
+        ) : (
+          <AnswerContent
+            text={text}
+            annotations={annotations}
+            images={
+              hasLiveImage ? images.filter((image) => image.placement.kind !== 'preview') : images
+            }
+            streaming={streaming}
+          />
+        )}
+        {!hasLiveImage && message.content.some(isStandaloneImage) && (
           <AttachmentParts
             content={message.content}
             onUseImageSource={onUseImageSource}
             generationDurationMs={message.generationDurationMs}
           />
         )}
+        {hasAnswer && <GoogleSearchSuggestions steps={steps} />}
+        {error && !stopReason ? (
+          <RunErrorNotice
+            message={error}
+            detail={errorDetail}
+            onOpenContextSettings={onOpenContextSettings}
+          />
+        ) : null}
+        {stopReason && <AnswerStopNotice reason={stopReason} hasAnswer={hasAnswer} />}
         {!liveStreaming && (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5 text-neutral-400">

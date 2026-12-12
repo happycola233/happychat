@@ -1,6 +1,7 @@
 import type { RetryPolicy } from '@shared/schemas/retry'
 import { retryDelayMs } from '@shared/schemas/retry'
 import type { RetryFailureStage, RetryStopReason } from '@shared/types/retry'
+import { answerStopReason } from '@shared/util/runError'
 import type { UpstreamError } from './errors'
 export { retryAfterMs } from './errors'
 
@@ -22,9 +23,6 @@ const PERMANENT_ERRORS = new Set([
   'request_too_large',
   'not_found_error',
   'model_not_found',
-  'refusal',
-  'content_filter',
-  'content_policy_violation',
   'tool_calls',
   'tool_use',
   'pause_turn_limit',
@@ -81,6 +79,7 @@ export function retryDecision(
       ? failure.status
       : codes.map((code) => TRANSIENT_ERROR_STATUS[code]).find(Boolean)
   const retryable =
+    !answerStopReason(failure.type, failure.code) &&
     !codes.some((code) => PERMANENT_ERRORS.has(code)) &&
     (network
       ? policy.retryNetworkErrors

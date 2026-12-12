@@ -274,7 +274,6 @@ describe('finalizeRun terminal snapshots', () => {
       errorType: 'refusal',
       errorCode: 'request_rejected',
       httpStatus: 400,
-      discardPartialOutput: true,
       upstreamResponseId: null,
       providerReplayContext,
       startedAt,
@@ -334,7 +333,6 @@ describe('finalizeRun terminal snapshots', () => {
             httpStatus: 400,
             retryCount: 0,
           },
-          discardPartialOutput: true,
           reasoningDurationMs: null,
         },
       },
@@ -485,7 +483,6 @@ describe('finalizeRun generated image audit', () => {
     content: ContentPart[]
     imageCapability: boolean
     expectedCount: number
-    discardPartialOutput?: boolean
   }> = [
     {
       name: 'counts distinct final images from a model-routed response, excluding input images',
@@ -515,12 +512,11 @@ describe('finalizeRun generated image audit', () => {
       expectedCount: 1,
     },
     {
-      name: 'does not count discarded image output after a refusal',
+      name: 'counts the completed image retained before a refusal',
       state: 'failed',
-      content: [],
+      content: [{ type: 'image_result', attachment_id: 'retained-before-refusal' }],
       imageCapability: true,
-      expectedCount: 0,
-      discardPartialOutput: true,
+      expectedCount: 1,
     },
   ]
 
@@ -633,7 +629,6 @@ describe('finalizeRun generated image audit', () => {
       incompleteReason: null,
       errorMessage: testCase.state === 'failed' ? '测试拒绝' : null,
       errorType: testCase.state === 'failed' ? 'refusal' : null,
-      discardPartialOutput: testCase.discardPartialOutput,
       upstreamResponseId: null,
       startedAt,
       upstreamResponseLatencyMs: 100,

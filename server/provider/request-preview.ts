@@ -12,6 +12,7 @@ import {
   buildImageBody,
   buildImageEditBody,
   buildResponseBody,
+  isPlainObject,
   type RequestModelConfig,
 } from './params'
 import { buildProviderHeaders } from './request-headers'
@@ -105,6 +106,7 @@ export function buildRequestPreview(
     path = '/v1/messages'
     body = buildAnthropicBody({
       ...shared,
+      upstreamModelId: input.route.upstreamModelId,
       instructions,
       messages: buildAnthropicMessages(messages, attachments),
     })
@@ -169,7 +171,9 @@ export function buildRequestPreview(
         name,
         source: '工具开关 · 高级 JSON',
         description:
-          '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
+          model.kind === 'gemini' || model.kind === 'anthropic'
+            ? '联网和代码执行按当前开关启用，其他工具按高级 JSON 发送。'
+            : '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
       }
     if (hardValue !== undefined)
       return {
@@ -229,8 +233,10 @@ export function buildRequestPreview(
   ]
   // 同样展示被协议规则省略的已配置参数，避免管理员只看到缺失却不知道原因。
   const configuredParams = { ...model.defaultParams, ...input.userParams }
+  const samplingConfig =
+    model.kind === 'gemini' && isPlainObject(body.generation_config) ? body.generation_config : body
   for (const name of ['temperature', 'top_p'] as const) {
-    if (configuredParams[name] !== undefined && body[name] === undefined) {
+    if (configuredParams[name] !== undefined && samplingConfig[name] === undefined) {
       parameters.push({
         name,
         source: '本次不发送',
@@ -270,7 +276,7 @@ export function buildRequestPreview(
     )
   if (model.kind === 'gemini')
     notes.push(
-      'Gemini 的思考档位映射为 generation_config.thinking_level；Google 搜索与网址读取随联网开关下发，代码执行始终可用。',
+      'Gemini 的思考档位和采样参数位于 generation_config 中。联网开关控制 Google 搜索和网址读取。代码执行可单独开启，请求包含 PDF 时自动暂停。',
     )
   return {
     method: 'POST',

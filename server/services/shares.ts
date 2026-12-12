@@ -93,7 +93,10 @@ async function buildSnapshot(
   selectedIds: string[] | null,
 ): Promise<MessageDTO[] | null> {
   // 快照始终保留成本，公开读取时再按当前全局开关决定是否返回；这样切换开关立即生效。
-  const dtos = await getConversationMessageDTOs(conversationId, { includeCost: true })
+  const dtos = await getConversationMessageDTOs(conversationId, {
+    includeCost: true,
+    external: true,
+  })
   const byId = new Map(dtos.map((d) => [d.id, d]))
   const all = await getConversationMessages(conversationId)
 

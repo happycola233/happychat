@@ -190,53 +190,54 @@ describe('GET /api/runs/:id/stream', () => {
     },
   )
 
-  it.each(['refusal', 'content_filter'] as const)(
-    '从审计快照还原 %s 的代码与部分输出作废标记',
-    async (terminalReason) => {
-      const [conversation] = await dbClient.db
-        .insert(schema.conversations)
-        .values({ userId: 'run-route-user' })
-        .returning()
-      if (!conversation) throw new Error('创建测试会话失败')
+  it.each([
+    ['refusal', null],
+    ['content_filter', null],
+    ['content_filter', 'safety'],
+  ] as const)('重连补发 %s 和 %s 的错误码，保留部分输出', async (terminalReason, errorCode) => {
+    const [conversation] = await dbClient.db
+      .insert(schema.conversations)
+      .values({ userId: 'run-route-user' })
+      .returning()
+    if (!conversation) throw new Error('创建测试会话失败')
 
-      const [run] = await dbClient.db
-        .insert(schema.runs)
-        .values({
-          conversationId: conversation.id,
-          userId: 'run-route-user',
+    const [run] = await dbClient.db
+      .insert(schema.runs)
+      .values({
+        conversationId: conversation.id,
+        userId: 'run-route-user',
+        state: 'failed',
+        errorCode,
+        errorMessage: `业务终态：${terminalReason}`,
+        finishedAt: new Date(),
+      })
+      .returning()
+    if (!run) throw new Error('创建测试 run 失败')
+    await dbClient.db.insert(schema.usageLogs).values({
+      runId: run.id,
+      outcome: 'failed',
+      terminalReason,
+      success: false,
+      errorType: terminalReason,
+    })
+
+    const response = await app.request(`/api/runs/${run.id}/stream`, {
+      headers: { Cookie: userCookie },
+    })
+
+    expect(parseSseEvents(await response.text())).toEqual([
+      {
+        type: 'run.error',
+        seq: 0,
+        createdAt: run.finishedAt!.getTime(),
+        data: {
           state: 'failed',
-          errorMessage: `业务终态：${terminalReason}`,
-          finishedAt: new Date(),
-        })
-        .returning()
-      if (!run) throw new Error('创建测试 run 失败')
-      await dbClient.db.insert(schema.usageLogs).values({
-        runId: run.id,
-        outcome: 'failed',
-        terminalReason,
-        success: false,
-        errorType: terminalReason,
-      })
-
-      const response = await app.request(`/api/runs/${run.id}/stream`, {
-        headers: { Cookie: userCookie },
-      })
-
-      expect(parseSseEvents(await response.text())).toEqual([
-        {
-          type: 'run.error',
-          seq: 0,
-          createdAt: run.finishedAt!.getTime(),
-          data: {
-            state: 'failed',
-            message: `业务终态：${terminalReason}`,
-            code: terminalReason,
-            discardPartialOutput: true,
-          },
+          message: `业务终态：${terminalReason}`,
+          code: errorCode ?? terminalReason,
         },
-      ])
-    },
-  )
+      },
+    ])
+  })
 })
 
 describe('GET /api/runs/active', () => {

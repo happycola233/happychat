@@ -42,7 +42,6 @@ async function runChatAttempt(
   let receivedDone = false
   let refusalObserved = false
   let toolCallObserved = false
-  let discardPartialOutput = false
   let answerStarted = false
   let responseStarted = false
 
@@ -87,50 +86,12 @@ async function runChatAttempt(
 
       if (choice?.finish_reason) finishReason = choice.finish_reason
     }
-
-    if (ctx.abortController.signal.aborted) {
-      state = 'canceled'
-      incompleteReason = null
-      errorMessage = null
-      errorType = null
-      errorCode = null
-      httpStatus = null
-      discardPartialOutput = false
-    } else {
-      const terminal = classifyChatTerminal({
-        finishReason,
-        refusalObserved,
-        toolCallObserved,
-        doneObserved: receivedDone,
-      })
-      state = terminal.state
-      incompleteReason = terminal.incompleteReason
-      errorType = terminal.errorType
-      discardPartialOutput = terminal.discardPartialOutput
-
-      if (terminal.errorType === 'refusal') {
-        errorMessage = '模型拒绝了此请求，请调整内容后重试。'
-      } else if (terminal.errorType === 'content_filter') {
-        errorMessage = '上游内容过滤器终止了生成，请调整内容后重试。'
-      } else if (terminal.errorType === 'tool_calls') {
-        errorMessage = '模型请求了本站不支持的客户端工具，生成已停止。'
-      } else if (terminal.errorType === 'unsupported_finish_reason') {
-        errorMessage = `上游返回了不支持的结束原因：${finishReason}`
-      } else if (terminal.errorType === 'invalid_response') {
-        // 非流标题保留 invalid_response；流式 EOF 则沿用更具体的传输层原因。
-        errorType = 'incomplete_stream'
-        errorMessage = '上游响应在终止标记前结束'
-      }
-    }
+    state = ctx.abortController.signal.aborted ? 'canceled' : 'completed'
+    errorType = null
   } catch (e) {
     if (ctx.abortController.signal.aborted) {
       state = 'canceled'
-      incompleteReason = null
-      errorMessage = null
       errorType = null
-      errorCode = null
-      httpStatus = null
-      discardPartialOutput = false
     } else {
       const ue = e instanceof UpstreamError ? e : null
       recordError(ue)
@@ -144,19 +105,37 @@ async function runChatAttempt(
     }
   }
 
-  if (refusalObserved || (toolCallObserved && (state === 'failed' || state === 'canceled'))) {
-    state = 'failed'
-    errorType = refusalObserved ? 'refusal' : 'tool_calls'
+  // 终止原因可能先于用量和 [DONE] 到达，后续断流不能覆盖已明确的拒绝或过滤。
+  if (
+    state === 'completed' ||
+    refusalObserved ||
+    finishReason === 'content_filter' ||
+    toolCallObserved
+  ) {
     errorCode = null
-    errorMessage = refusalObserved
-      ? '模型拒绝了此请求，请调整内容后重试。'
-      : '模型请求了本站不支持的客户端工具，生成已停止。'
-    discardPartialOutput = refusalObserved
-  }
+    const terminal = classifyChatTerminal({
+      finishReason,
+      refusalObserved,
+      toolCallObserved,
+      doneObserved: receivedDone,
+    })
+    state = terminal.state
+    incompleteReason = terminal.incompleteReason
+    errorType = terminal.errorType
 
-  if (discardPartialOutput) {
-    text = ''
-    reasoning = ''
+    if (terminal.errorType === 'refusal') {
+      errorMessage = '模型拒绝了此请求，请调整内容后重试。'
+    } else if (terminal.errorType === 'content_filter') {
+      errorMessage = '上游内容过滤器终止了生成，请调整内容后重试。'
+    } else if (terminal.errorType === 'tool_calls') {
+      errorMessage = '模型请求了本站不支持的客户端工具，生成已停止。'
+    } else if (terminal.errorType === 'unsupported_finish_reason') {
+      errorMessage = `上游返回了不支持的结束原因：${finishReason}`
+    } else if (terminal.errorType === 'invalid_response') {
+      // 非流标题保留 invalid_response；流式 EOF 则沿用更具体的传输层原因。
+      errorType = 'incomplete_stream'
+      errorMessage = '上游响应在终止标记前结束'
+    }
   }
 
   return {
@@ -166,12 +145,9 @@ async function runChatAttempt(
     model: ctx.model,
     state,
     text,
-    ...(discardPartialOutput ? { content: [] } : {}),
-    processSteps: discardPartialOutput
-      ? []
-      : reasoning
-        ? ([{ kind: 'reasoning', text: reasoning }] satisfies ProcessStep[])
-        : [],
+    processSteps: reasoning
+      ? ([{ kind: 'reasoning', text: reasoning }] satisfies ProcessStep[])
+      : [],
     annotations: [],
     usage,
     incompleteReason,
@@ -179,7 +155,6 @@ async function runChatAttempt(
     errorType,
     errorCode,
     httpStatus,
-    discardPartialOutput,
     upstreamResponseId: null,
     startedAt,
     upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,

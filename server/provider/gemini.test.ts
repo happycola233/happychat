@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGeminiDefaultHardParams } from '@shared/util/gemini'
+import { ProviderClient } from './client'
+import { googleSearchSuggestions } from './google-search-suggestions'
 import {
   buildGeminiBody,
   buildGeminiInput,
@@ -8,6 +10,7 @@ import {
   geminiInputHasDocument,
   mapGeminiUsage,
   resolveGroundingRedirect,
+  resolveGeminiCitations,
 } from './gemini'
 import type { RequestModelConfig } from './params'
 
@@ -42,6 +45,40 @@ function model(overrides: Partial<RequestModelConfig> = {}): RequestModelConfig 
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it('模型目录保留文本模型，排除支持 generateContent 的 TTS、仅音频与嵌入模型', async () => {
+  const model = { supportedGenerationMethods: ['generateContent'] }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      Response.json({
+        models: [
+          { ...model, name: 'models/gemini-4-hydrogen' },
+          { ...model, name: 'models/gemini-3.8-flash-tts' },
+          { ...model, name: 'models/gemini-2.5-flash-preview-tts-latest' },
+          { ...model, name: 'models/custom', supportedOutputModalities: ['AUDIO'] },
+          { name: 'models/embedding', supportedGenerationMethods: ['embedContent'] },
+        ],
+      }),
+    ),
+  )
+  const client = new ProviderClient('https://example.test', 'test', 'gemini')
+  expect(await client.listModels()).toEqual([{ id: 'gemini-4-hydrogen' }])
+})
+
+it('搜索建议保留样式与 Google 直达链接，移除主动内容和非搜索跳转', () => {
+  const widget =
+    '<style>.chip{color:blue}</style><svg class="logo"><path fill="#4285f4" d="M0 0"/></svg><a class="chip" href="https://www.google.com/search?q=demo" onclick="bad()">demo</a>'
+  const unsafe =
+    '<script>bad()</script><iframe src="https://example.com"></iframe><a href="javascript:bad()">no</a>'
+  const [html] = googleSearchSuggestions([{ search_suggestions: widget + unsafe }])
+  expect(html).toContain('<style>.chip{color:blue}</style>')
+  expect(html).toContain('<svg class="logo"><path fill="#4285f4"')
+  expect(html).toContain('https://www.google.com/search?q=demo')
+  expect(html).toContain('rel="noopener noreferrer"')
+  expect(html).not.toMatch(/script|onclick|bad\(|iframe/)
+  expect(googleSearchSuggestions([{ search_suggestions: unsafe }])).toEqual([])
 })
 
 describe('buildGeminiBody', () => {
@@ -330,6 +367,29 @@ describe('geminiOutputText', () => {
 })
 
 describe('resolveGroundingRedirect', () => {
+  it('引用解析限并发、去重、按原顺序回填，取消后停止取新地址', async () => {
+    const abort = new AbortController()
+    const citations = [1, 1, 2, 3, 4, 5, 6].map((id) => ({
+      type: 'url_citation' as const,
+      title: String(id),
+      start_index: 0,
+      end_index: 1,
+      url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/' + id,
+    }))
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      await new Promise<void>((done) =>
+        init?.signal?.addEventListener('abort', () => done(), { once: true }),
+      )
+      throw new Error('canceled')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const pending = resolveGeminiCitations(citations, abort.signal)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(String(fetchMock.mock.calls[1]![0])).toBe(citations[2]!.url)
+    abort.abort()
+    await expect(pending).resolves.toEqual(citations)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
   it('只解析 Google 搜索的跳转链接，失败时保留原链接', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

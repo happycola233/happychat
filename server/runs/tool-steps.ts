@@ -71,6 +71,11 @@ export class ToolStepTracker {
     }
   }
 
+  /** 过程轨会补插进展说明，图片只按代码调用的出现顺序关联。 */
+  codeIndex(callId: string): number {
+    return [...this.codeSteps.keys()].indexOf(callId)
+  }
+
   /** 网页抓取的引用只给出文档标题，按本轮读取过的页面标题还原网址。 */
   fetchedPageUrl(title: string): string | undefined {
     for (const { step } of this.searchSteps.values()) {

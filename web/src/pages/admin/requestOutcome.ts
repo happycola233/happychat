@@ -58,10 +58,10 @@ function terminalReasonLabel(reason: string | null): string | null {
   return TERMINAL_REASON_LABELS[reason] ?? '记录的具体原因代码'
 }
 
-function discardedContentNote(kind: UsageLogKind): string {
+function stoppedContentNote(kind: UsageLogKind): string {
   return kind === 'title'
     ? '上游输出未用于标题，系统已改用首条用户消息生成本地回退标题。'
-    : '可能已经产生的部分内容不会作为正常助手答复保存。'
+    : '已生成的内容会保留在对话中，回答末尾会显示停止原因。'
 }
 
 function usageNote(kind: UsageLogKind): string {
@@ -120,7 +120,7 @@ export function requestOutcomePresentation(input: {
         label: REQUEST_RESULT_LABELS.refused,
         tone: 'warning',
         summary: '模型通过正常的 API 响应明确拒绝了本次请求；这不是网络故障。',
-        contentNote: discardedContentNote(input.kind),
+        contentNote: stoppedContentNote(input.kind),
         nextStep: '检查任务是否触及模型限制，调整表达或改用更适合的模型；原样重试通常无效。',
         reasonLabel,
         usageNote: recordedUsage,
@@ -129,8 +129,8 @@ export function requestOutcomePresentation(input: {
       return {
         label: REQUEST_RESULT_LABELS.filtered,
         tone: 'warning',
-        summary: '上游内容安全系统终止了输出；这不是普通的长度截断。',
-        contentNote: discardedContentNote(input.kind),
+        summary: '上游的安全策略提前终止了生成。',
+        contentNote: stoppedContentNote(input.kind),
         nextStep:
           input.kind === 'title'
             ? '检查标题提示词与对话摘要是否触发上游安全策略，必要时查看供应商或服务日志。'
@@ -163,7 +163,7 @@ export function requestOutcomePresentation(input: {
         label: REQUEST_RESULT_LABELS.failed,
         tone: 'danger',
         summary: '上游返回失败终态，或请求、响应流处理过程中发生异常。',
-        contentNote: discardedContentNote(input.kind),
+        contentNote: stoppedContentNote(input.kind),
         nextStep:
           input.kind === 'title'
             ? '标题调用不单独生成错误事件；请用下方原因代码检查供应商配置或服务日志。'

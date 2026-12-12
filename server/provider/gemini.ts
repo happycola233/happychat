@@ -60,7 +60,27 @@ export function buildGeminiInput(
   for (const message of messages) {
     if (message.role === 'system') continue
     if (message.role === 'assistant') {
-      if (message.geminiSteps) {
+      // 回放 steps 已包含图片。用户裁掉其中任一附件时整轮回退到可见内容，
+      // 避免通过私有回放绕过上下文选择，也避免改写带签名的 step。
+      const selectedImages = message.content.filter(
+        (part) => part.type === 'image_result' && part.placement,
+      )
+      const replayImageCount = message.geminiSteps?.reduce((count, step) => {
+        const parts =
+          step.type === 'model_output'
+            ? step.content
+            : step.type === 'code_execution_result'
+              ? step.result
+              : null
+        return (
+          count +
+          (Array.isArray(parts)
+            ? parts.filter((part) => isPlainObject(part) && part.type === 'image').length
+            : 0)
+        )
+      }, 0)
+      const canReplay = selectedImages.length === replayImageCount
+      if (message.geminiSteps && canReplay) {
         steps.push(...message.geminiSteps)
       } else {
         const text = [
@@ -72,7 +92,7 @@ export function buildGeminiInput(
 
       const imageContext: GeminiContent[] = []
       for (const part of message.content) {
-        if (part.type !== 'image_result') continue
+        if (part.type !== 'image_result' || (part.placement && canReplay)) continue
         const attachment = resolvedAttachments.get(part.attachment_id)
         if (attachment) {
           imageContext.push(
@@ -204,16 +224,16 @@ export function mapGeminiUsage(usage: GeminiUsage | null | undefined): MessageUs
   }
 }
 
-/** 注释区间按 UTF-8 字节计数，正文按 UTF-16 码元保存；在同一 step 文本内换算。 */
+/** 注释区间按 UTF-8 字节计数，正文按 UTF-16 码元保存。 */
 function charIndexOfByteOffset(text: string, byteOffset: number): number {
   return Buffer.from(text, 'utf8').subarray(0, byteOffset).toString('utf8').length
 }
 
-/** stepText 为注释所属 model_output 的全部文本，stepStart 为该文本在本轮正文中的起点。 */
+/** blockStart 为注释所属文本块在本轮正文中的起点。 */
 export function geminiCitation(
   annotation: unknown,
-  stepText: string,
-  stepStart: number,
+  blockText: string,
+  blockStart: number,
 ): UrlCitation | null {
   if (!isPlainObject(annotation) || annotation.type !== 'url_citation') return null
   const url = typeof annotation.url === 'string' ? safeHttpUrl(annotation.url) : null
@@ -222,13 +242,13 @@ export function geminiCitation(
   const endByte =
     typeof annotation.end_index === 'number'
       ? annotation.end_index
-      : Buffer.byteLength(stepText, 'utf8')
+      : Buffer.byteLength(blockText, 'utf8')
   return {
     type: 'url_citation',
     url,
     title: typeof annotation.title === 'string' && annotation.title ? annotation.title : url,
-    start_index: stepStart + charIndexOfByteOffset(stepText, startByte),
-    end_index: stepStart + charIndexOfByteOffset(stepText, endByte),
+    start_index: blockStart + charIndexOfByteOffset(blockText, startByte),
+    end_index: blockStart + charIndexOfByteOffset(blockText, endByte),
   }
 }
 
@@ -239,7 +259,10 @@ const GROUNDING_REDIRECT_TIMEOUT_MS = 3000
  * Google 搜索的引用地址是统一的跳转链接，主机名对所有来源都相同，界面无法据此显示网站。
  * 这里只向固定的 Google 跳转服务发一次不跟随的请求读取 Location；失败时保留原跳转链接。
  */
-export async function resolveGroundingRedirect(url: string): Promise<string> {
+export async function resolveGroundingRedirect(
+  url: string,
+  signal = AbortSignal.timeout(GROUNDING_REDIRECT_TIMEOUT_MS),
+): Promise<string> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -247,7 +270,7 @@ export async function resolveGroundingRedirect(url: string): Promise<string> {
     return url
   }
   if (
-    parsed.hostname !== GROUNDING_REDIRECT_HOST ||
+    parsed.origin !== 'https://' + GROUNDING_REDIRECT_HOST ||
     !parsed.pathname.startsWith('/grounding-api-redirect/')
   ) {
     return url
@@ -256,11 +279,34 @@ export async function resolveGroundingRedirect(url: string): Promise<string> {
     const response = await fetch(parsed, {
       method: 'HEAD',
       redirect: 'manual',
-      signal: AbortSignal.timeout(GROUNDING_REDIRECT_TIMEOUT_MS),
+      signal,
     })
     const location = response.headers.get('location')
     return (location && safeHttpUrl(new URL(location, parsed).href)) ?? url
   } catch {
     return url
   }
+}
+
+/** 流中先展示原始链接。终态只解析最终正文的引用，整批共用一个截止时间。 */
+export async function resolveGeminiCitations(
+  citations: UrlCitation[],
+  runSignal: AbortSignal,
+): Promise<UrlCitation[]> {
+  if (!citations.length || runSignal.aborted) return citations
+  const signal = AbortSignal.any([runSignal, AbortSignal.timeout(GROUNDING_REDIRECT_TIMEOUT_MS)])
+  const urls = new Set(citations.map((citation) => citation.url))
+  const pending = urls.values()
+  const resolved = new Map<string, string>()
+  async function resolveNext() {
+    for (const url of pending) {
+      if (signal.aborted) return
+      resolved.set(url, await resolveGroundingRedirect(url, signal))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, urls.size) }, resolveNext))
+  return citations.map((citation) => ({
+    ...citation,
+    url: resolved.get(citation.url) ?? citation.url,
+  }))
 }

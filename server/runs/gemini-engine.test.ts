@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { runOnSingleRoute } from '../testing/model-routes'
+import { ensureRunRoute, runOnSingleRoute } from '../testing/model-routes'
+import { DEFAULT_RETRY_POLICY } from '@shared/schemas/retry'
+import { buildGeminiInput } from '../provider/gemini'
 
 let temporaryDirectory: string
 let dbClient: typeof import('../db/client')
@@ -35,6 +37,12 @@ afterAll(() => {
   dbClient?.sqlite.close()
   if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true })
 })
+
+const image = {
+  type: 'image',
+  mime_type: 'image/png',
+  data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRRAAAAAASUVORK5CYII=',
+}
 
 function sseResponse(events: Array<Record<string, unknown>>): Response {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
@@ -309,26 +317,290 @@ describe('runGeminiEngine', () => {
     expect(saved.inputTokens).toBe(20)
   })
 
-  it('安全策略拦截时丢弃已展示的部分输出且不重试', async () => {
+  it.each(['failed', 'error', 'open'])(
+    '策略拦截保留部分输出和真实错误码，归入内容过滤（%s）',
+    async (mode) => {
+      const fixture = await createFixture()
+      const partial = stepEvents(
+        1,
+        { type: 'model_output' },
+        { type: 'text', text: '部分' },
+        {
+          type: 'text_annotation_delta',
+          annotations: [{ type: 'url_citation', url: 'https://source.example/page' }],
+        },
+        image,
+      )
+      if (mode === 'open') partial.pop()
+      const error = { code: 'safety', message: 'blocked' }
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          sseResponse([
+            { event_type: 'interaction.created', interaction: { id: 'int_blocked' } },
+            ...stepEvents(
+              0,
+              { type: 'thought' },
+              { type: 'thought_summary', content: { text: '思考摘要' } },
+            ),
+            ...partial,
+            mode === 'error'
+              ? { event_type: 'error', error }
+              : completed('failed', { errors: [{ code: 'api_error' }, error] }),
+          ]),
+        )
+      vi.stubGlobal('fetch', fetchMock)
+
+      await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const saved = savedMessage(fixture.assistantMessage.id)
+      expect(saved.status).toBe('error')
+      expect(saved.content).toMatchObject([
+        { type: 'output_text', text: '部分' },
+        { type: 'image_result', placement: { kind: 'inline', textOffset: 2 } },
+      ])
+      expect(saved.annotations).toMatchObject([
+        { url: 'https://source.example/page', end_index: 2 },
+      ])
+      expect(saved.errorDetail).toMatchObject({ errorType: 'content_filter', errorCode: 'safety' })
+      const audit = dbClient.db
+        .select()
+        .from(schema.usageLogs)
+        .where(eq(schema.usageLogs.runId, fixture.run.id))
+        .get()
+      expect(audit?.terminalReason).toBe('content_filter')
+      expect(saved.processSteps).toEqual([{ kind: 'reasoning', text: '思考摘要' }])
+      expect(saved.providerReplayContext).toBeNull()
+    },
+  )
+
+  it('收到完整终态后立即释放流，不再读取尾部的异常数据', async () => {
     const fixture = await createFixture()
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
+    const cancel = vi.fn()
+    const bytes = await sseResponse([
+      ...stepEvents(0, { type: 'model_output' }, { type: 'text', text: '完成' }),
+      completed('completed'),
+    ]).arrayBuffer()
+    const stream = new ReadableStream(
+      {
+        start(controller) {
+          controller.enqueue(new Uint8Array(bytes))
+        },
+        pull(controller) {
+          controller.error(new Error('late disconnect'))
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    )
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)))
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(savedMessage(fixture.assistantMessage.id)).toMatchObject({
+      status: 'complete',
+      totalTokens: 18,
+    })
+  })
+
+  it('Google 搜索建议可随终态与历史展示，排除在公开快照和导出之外', async () => {
+    const fixture = await createFixture()
+    const widget = '<a href="https://www.google.com/search?q=demo">sample-query</a>'
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse([
+            ...stepEvents(
+              0,
+              { type: 'google_search_call', id: 'a' },
+              { type: 'google_search_call', arguments: { queries: ['demo'] } },
+            ),
+            ...stepEvents(
+              1,
+              { type: 'google_search_result', call_id: 'a' },
+              { type: 'google_search_result', result: [{ search_suggestions: widget }] },
+            ),
+            ...stepEvents(2, { type: 'model_output' }, { type: 'text', text: '结果' }),
+            completed('completed'),
+          ]),
+        ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
+    const { getConversationMessageDTOs } = await import('../services/conversations')
+    const snapshot = (external: boolean) =>
+      getConversationMessageDTOs(fixture.conversation.id, { external })
+    expect(JSON.stringify(await snapshot(false))).toContain('sample-query')
+    expect(JSON.stringify(await snapshot(true))).not.toContain('sample-query')
+    const events = dbClient.db
+      .select()
+      .from(schema.runEvents)
+      .where(eq(schema.runEvents.runId, fixture.run.id))
+      .all()
+    expect(JSON.stringify(events.find((e) => e.type === 'run.done')?.data)).toContain(
+      'sample-query',
+    )
+  })
+
+  it('只有图片的回答也有正文起点和可见附件', async () => {
+    const fixture = await createFixture()
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse([...stepEvents(0, { type: 'model_output' }, image), completed('completed')]),
+        ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
+    const saved = savedMessage(fixture.assistantMessage.id)
+    expect(saved.content).toMatchObject([
+      { type: 'image_result', placement: { kind: 'inline', textOffset: 0 } },
+    ])
+    expect(saved.status).toBe('complete')
+    const events = dbClient.db
+      .select()
+      .from(schema.runEvents)
+      .where(eq(schema.runEvents.runId, fixture.run.id))
+      .all()
+    expect(events.map((event) => event.type)).toContain('answer.started')
+  })
+
+  it('数字错误码正常结算，不留下卡在 streaming 的消息', async () => {
+    const fixture = await createFixture()
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ error: { code: 400, message: 'invalid' } }, { status: 400 }),
+        ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
+    expect(savedMessage(fixture.assistantMessage.id)).toMatchObject({
+      status: 'error',
+      errorDetail: { errorCode: '400' },
+    })
+    expect(
+      dbClient.db.select().from(schema.runs).where(eq(schema.runs.id, fixture.run.id)).get()?.state,
+    ).toBe('failed')
+  })
+
+  it.each([
+    ['print(3)', 1],
+    ['', 2],
+  ] as const)('换线尊重已展示的代码，空占位仍可换线（%s）', async (code, attempts) => {
+    const fixture = await createFixture()
+    const { updateAppConfig } = await import('../services/appConfig')
+    const { db } = dbClient
+    const backup = db
+      .insert(schema.providers)
+      .values({ name: '备用', baseUrl: 'https://backup.test', apiKey: 'test', protocol: 'gemini' })
+      .returning()
+      .get()
+    const candidates = [fixture.provider, backup].map((provider) =>
+      ensureRunRoute(db, schema, fixture.model, provider),
+    )
+    await updateAppConfig({ upstreamRetry: { ...DEFAULT_RETRY_POLICY, retryAfterOutput: false } })
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(
         sseResponse([
-          { event_type: 'interaction.created', interaction: { id: 'int_blocked' } },
-          ...stepEvents(0, { type: 'model_output' }, { type: 'text', text: '部分' }),
-          completed('failed', { errors: [{ code: 'safety', message: 'blocked' }] }),
+          ...stepEvents(
+            0,
+            { type: 'code_execution_call', id: 'code' },
+            { type: 'code_execution_call', arguments: { code } },
+          ),
+          { event_type: 'error', error: { code: 'service_unavailable' } },
         ]),
       )
-    vi.stubGlobal('fetch', fetchMock)
+      .mockResolvedValueOnce(sseResponse([completed('completed')]))
+    vi.stubGlobal('fetch', mock)
+    try {
+      await geminiEngine.runGeminiEngine({
+        ...fixture,
+        routing: { candidates, bodyFor: () => fixture.body },
+      })
+      expect(mock).toHaveBeenCalledTimes(attempts)
+      expect(savedMessage(fixture.assistantMessage.id).status).toBe(
+        attempts === 1 ? 'error' : 'complete',
+      )
+    } finally {
+      await updateAppConfig({ upstreamRetry: DEFAULT_RETRY_POLICY })
+    }
+  })
 
+  it('中间图与正文图都存为附件，回放不重复发送，排除图片后私有步骤也不再带图', async () => {
+    const fixture = await createFixture()
+    const before = { type: 'text', text: '图前' }
+    const after = { type: 'text', text: '图后' }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse([
+            ...stepEvents(
+              0,
+              { type: 'code_execution_call', id: 'a' },
+              { type: 'code_execution_call', arguments: { code: 'plot()' } },
+            ),
+            ...stepEvents(
+              1,
+              { type: 'code_execution_result', call_id: 'a' },
+              { type: 'code_execution_result', result: [image] },
+            ),
+            ...stepEvents(2, { type: 'model_output' }, before, image, after, image),
+            completed('completed'),
+          ]),
+        ),
+    )
     await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, fixture)
-
-    expect(fetchMock).toHaveBeenCalledTimes(1)
     const saved = savedMessage(fixture.assistantMessage.id)
-    expect(saved.status).toBe('error')
-    expect(saved.content).toEqual([])
-    expect(saved.processSteps).toEqual([])
-    expect(saved.providerReplayContext).toBeNull()
+    expect(saved.content).toMatchObject([
+      { type: 'output_text', text: '图前图后' },
+      { type: 'image_result', placement: { kind: 'code', codeIndex: 0 } },
+      { type: 'image_result', placement: { kind: 'inline', textOffset: 2 } },
+      { type: 'image_result', placement: { kind: 'inline', textOffset: 4 } },
+    ])
+    const { db } = dbClient
+    const files = db
+      .select()
+      .from(schema.attachments)
+      .where(eq(schema.attachments.messageId, saved.id))
+      .all()
+    expect(files).toHaveLength(3)
+    const events = db
+      .select()
+      .from(schema.runEvents)
+      .where(eq(schema.runEvents.runId, fixture.run.id))
+      .all()
+    expect(JSON.stringify(events)).not.toContain(image.data)
+    expect(events.filter((event) => event.type === 'image.generation.completed')).toHaveLength(3)
+    expect(
+      db.select().from(schema.usageLogs).where(eq(schema.usageLogs.runId, fixture.run.id)).get()
+        ?.generatedImageCount,
+    ).toBe(0)
+    const steps = (saved.providerReplayContext as { steps: Record<string, unknown>[] }).steps
+    expect(steps.at(-1)).toEqual({ type: 'model_output', content: [before, image, after, image] })
+    const message = { role: 'assistant' as const, content: saved.content, geminiSteps: steps }
+    const attachments = new Map(
+      files.map((file) => [
+        file.id,
+        {
+          kind: 'image' as const,
+          mime: file.mime,
+          filename: file.filename,
+          dataUrl: 'data:image/png;base64,' + image.data,
+        },
+      ]),
+    )
+    expect(buildGeminiInput([message], attachments)).toEqual(steps)
+    expect(
+      JSON.stringify(
+        buildGeminiInput([{ ...message, content: saved.content.slice(0, 1) }], attachments),
+      ),
+    ).not.toContain(image.data)
   })
 })

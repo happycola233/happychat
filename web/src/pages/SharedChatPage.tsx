@@ -4,14 +4,15 @@ import { useQuery } from '@tanstack/react-query'
 import { clsx } from 'clsx'
 import { AlertCircle, ImageOff } from 'lucide-react'
 import { textFromContent } from '@shared/util/contentText'
+import { answerStopReason } from '@shared/util/runError'
 import type { ContentPart } from '@shared/types/domain'
-import { withCitationLinks } from '@shared/util/citations'
+import { AnswerContent, AnswerStopNotice } from '../chat/AnswerContent'
+import { isStandaloneAttachment, positionedImagesOf, withCodeImages } from '../chat/answerImages'
 import type { MessageCostDisplayDTO, MessageDTO } from '@shared/types/api'
 import { getPublicShare, shareAttachmentUrl } from '../api/shares'
 import { ImagePreviewTrigger } from '../chat/ImagePreview'
 import { FileAttachmentCard } from '../chat/FileAttachmentCard'
 import { FileAttachmentIcon } from '../chat/icons'
-import { Markdown } from '../chat/Markdown'
 import { ProcessTrack, type ProcessTrackStatus } from '../chat/ProcessTrack'
 import {
   CitationSourcesContext,
@@ -86,10 +87,7 @@ function useSystemThemeOnSharePage() {
 }
 
 function attachmentParts(content: ContentPart[]): SharedAttachmentPart[] {
-  return content.filter(
-    (p): p is SharedAttachmentPart =>
-      p.type === 'input_image' || p.type === 'input_file' || p.type === 'image_result',
-  )
+  return content.filter(isStandaloneAttachment)
 }
 
 /** 属主选择不分享附件时的文字占位卡（快照中 attachment_id 已被剥离为空串）。 */
@@ -252,7 +250,12 @@ export function SharedMessage({
     )
   }
 
-  const steps = liveStepsFromPersisted(m.processSteps)
+  const images = positionedImagesOf(m.content)
+  const steps = withCodeImages(liveStepsFromPersisted(m.processSteps), images, token)
+  const stopReason =
+    m.status === 'error'
+      ? answerStopReason(m.errorDetail?.errorType, m.errorDetail?.errorCode)
+      : null
   const sources = collectMessageSources(m.annotations ?? [], steps)
   const reasoningStarted = persistedReasoningStarted(m)
   // 有思考耗时必然已开始思考；耗时未知时也要保留「已思考若干秒」。
@@ -273,12 +276,6 @@ export function SharedMessage({
             stickyTopClassName={SHARE_REASONING_STICKY_TOP_CLASS}
           />
         )}
-        {m.status === 'error' && m.errorMessage && (
-          <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{m.errorMessage}</span>
-          </div>
-        )}
         {m.status === 'interrupted' && m.errorMessage && m.errorMessage !== '已停止生成' && (
           <RunInterruptionNotice
             message={m.errorMessage}
@@ -287,8 +284,27 @@ export function SharedMessage({
             }
           />
         )}
-        {text && <Markdown text={withCitationLinks(text, m.annotations ?? [])} />}
+        <AnswerContent
+          text={text}
+          annotations={m.annotations ?? []}
+          images={images}
+          shareToken={token}
+        />
         <SharedAttachmentParts content={m.content} token={token} />
+        {m.status === 'error' && !stopReason && m.errorMessage && (
+          <div className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-400">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{m.errorMessage}</span>
+          </div>
+        )}
+        {stopReason && (
+          <AnswerStopNotice
+            reason={stopReason}
+            hasAnswer={
+              Boolean(text.trim()) || m.content.some((part) => part.type === 'image_result')
+            }
+          />
+        )}
         <SharedMessageMeta
           m={m}
           text={text}

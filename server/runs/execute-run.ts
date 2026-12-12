@@ -45,6 +45,10 @@ export type RunAttempt = (ctx: EngineContext, runtime: RunAttemptRuntime) => Pro
 
 /** 连接通知和空占位不算输出；思考、检索与代码执行进展和图片同正文一样属于已经展示的内容。 */
 function isOutput(type: string, data: Record<string, unknown>): boolean {
+  const item = data.item as { type?: string; execution?: { code?: string } } | undefined
+  if (type === 'response.output_item.added' && item?.type === 'code_execution_call') {
+    return Boolean(item.execution?.code?.trim())
+  }
   if (
     [
       'response.output_text.delta',
@@ -60,9 +64,7 @@ function isOutput(type: string, data: Record<string, unknown>): boolean {
     type === 'image.generation.completed' ||
     type === 'response.web_search_call.searching' ||
     (type === 'response.output_item.done' &&
-      ['web_search_call', 'custom_tool_call', 'code_execution_call'].includes(
-        String((data.item as { type?: string } | undefined)?.type),
-      ))
+      ['web_search_call', 'custom_tool_call', 'code_execution_call'].includes(String(item?.type)))
   )
 }
 
@@ -386,13 +388,8 @@ export async function executeRun(
         attemptAt,
       ),
     )
-    // 成功的空回答及明确拒绝也必须替换旧内容；普通失败且没有新输出时保留上次内容。
-    if (
-      result.state === 'completed' ||
-      result.state === 'incomplete' ||
-      result.discardPartialOutput
-    )
-      commit()
+    // 成功的空回答也应替换旧内容。失败且没有新输出时保留上一次已展示的内容。
+    if (result.state === 'completed' || result.state === 'incomplete') commit()
     if (committed) {
       visibleResult = result
       visibleAttachments = attachments

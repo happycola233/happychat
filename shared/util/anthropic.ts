@@ -11,6 +11,7 @@ export interface AnthropicCapabilitySupport {
 }
 
 export interface AnthropicCatalogCapabilities {
+  code_execution?: AnthropicCapabilitySupport
   image_input?: AnthropicCapabilitySupport
   pdf_input?: AnthropicCapabilitySupport
   thinking?: {
@@ -208,6 +209,11 @@ export const ANTHROPIC_WEB_SEARCH_TOOL_TYPE = 'web_search_20260318'
 export const ANTHROPIC_WEB_FETCH_TOOL_TYPE = 'web_fetch_20260318'
 export const ANTHROPIC_CODE_EXECUTION_TOOL_TYPE = 'code_execution_20260521'
 
+/** Haiku 4.5 接受新版沙箱工具，但不能在代码中调用其他工具。 */
+export function supportsProgrammaticCalls(modelId: string): boolean {
+  return !matchesModel(modelId, 'claude-haiku-4-5')
+}
+
 /** 优先使用目录报告的完整上限；缺字段的网关按型号取普通 Messages 上限，不启用 Batch beta。 */
 export function anthropicDefaultMaxOutputTokens(
   modelId: string,
@@ -286,16 +292,20 @@ export function createAnthropicDefaultHardParams(
       display: 'summarized',
     }
   }
+  const webCaller =
+    supportsProgrammaticCalls(modelId) && capabilities?.code_execution?.supported !== false
+      ? ANTHROPIC_CODE_EXECUTION_TOOL_TYPE
+      : 'direct'
   hardParams.tools = [
     {
       type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
       name: 'web_search',
-      allowed_callers: [ANTHROPIC_CODE_EXECUTION_TOOL_TYPE],
+      allowed_callers: [webCaller],
     },
     {
       type: ANTHROPIC_WEB_FETCH_TOOL_TYPE,
       name: 'web_fetch',
-      allowed_callers: [ANTHROPIC_CODE_EXECUTION_TOOL_TYPE],
+      allowed_callers: [webCaller],
       citations: { enabled: true },
     },
     { type: ANTHROPIC_CODE_EXECUTION_TOOL_TYPE, name: 'code_execution' },

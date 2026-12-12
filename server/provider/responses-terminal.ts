@@ -7,7 +7,6 @@ export interface ResponsesTerminalOutcome {
   incompleteReason: string | null
   errorType: string | null
   errorCode: string | null
-  discardPartialOutput: boolean
 }
 
 interface ClassifyResponsesTerminalOptions {
@@ -39,7 +38,6 @@ export function classifyResponsesTerminal(
       incompleteReason: null,
       errorType: 'refusal',
       errorCode: null,
-      discardPartialOutput: true,
     }
   }
 
@@ -60,7 +58,6 @@ export function classifyResponsesTerminal(
         incompleteReason: null,
         errorType: 'content_filter',
         errorCode: null,
-        discardPartialOutput: true,
       }
     }
     return {
@@ -68,7 +65,6 @@ export function classifyResponsesTerminal(
       incompleteReason,
       errorType: null,
       errorCode: null,
-      discardPartialOutput: false,
     }
   }
 
@@ -78,7 +74,6 @@ export function classifyResponsesTerminal(
       incompleteReason: null,
       errorType: null,
       errorCode: null,
-      discardPartialOutput: false,
     }
   }
 
@@ -88,7 +83,6 @@ export function classifyResponsesTerminal(
       incompleteReason: null,
       errorType: 'invalid_response',
       errorCode: null,
-      discardPartialOutput: false,
     }
   }
 
@@ -98,6 +92,5 @@ export function classifyResponsesTerminal(
     incompleteReason: null,
     errorType: errorCode ?? (responseStatus ? `response_${responseStatus}` : 'response_failed'),
     errorCode,
-    discardPartialOutput: false,
   }
 }

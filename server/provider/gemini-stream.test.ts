@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { GeminiStreamAccumulator, isGeminiBlockedError } from './gemini-stream'
+import { GeminiStreamAccumulator } from './gemini-stream'
+import { isGeminiBlockedError } from './gemini-terminal'
 import { UpstreamError } from './errors'
 import type { StreamEvent } from './sse-parse'
 
@@ -159,7 +160,7 @@ describe('GeminiStreamAccumulator', () => {
           start_index: 0,
           end_index: 6,
         },
-        stepText: '答案。',
+        blockText: '答案。',
       },
     ])
 
@@ -214,12 +215,17 @@ describe('GeminiStreamAccumulator', () => {
     const noTerminal = new GeminiStreamAccumulator()
     feed(noTerminal, [event('interaction.status_update', { status: 'in_progress' })])
     expect(() => noTerminal.finish()).toThrow(/interaction.completed/)
+    feed(noTerminal, [event('interaction.status_update', { status: 'completed' })])
+    expect(() => noTerminal.finish()).toThrow(/interaction.completed/)
 
     expect(() =>
       new GeminiStreamAccumulator().accept(
         event('error', { error: { code: 'rate_limit_exceeded', message: 'slow down' } }),
       ),
     ).toThrow(expect.objectContaining({ status: 429, code: 'rate_limit_exceeded' }))
+    expect(() =>
+      new GeminiStreamAccumulator().accept(event('error', { error: { code: 400 } })),
+    ).toThrow(expect.objectContaining({ status: 400, code: '400' }))
   })
 
   it('续跑令牌与策略拦截错误', () => {

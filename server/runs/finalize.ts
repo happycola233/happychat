@@ -54,8 +54,6 @@ export interface FinalizeArgs {
   errorType?: string | null
   errorCode?: string | null
   httpStatus?: number | null
-  /** refusal 使之前已推送的流式内容失效，需要前端同步清空。 */
-  discardPartialOutput?: boolean
   upstreamResponseId: string | null
   providerReplayContext?: ProviderReplayContext | null
   startedAt: Date
@@ -80,7 +78,9 @@ async function finalReasoningDurationMs(a: FinalizeArgs, finishedAt: Date): Prom
 export async function finalizeRun(a: FinalizeArgs): Promise<void> {
   const content = a.content ?? buildAssistantContent(a.text)
   const generatedImageCount = new Set(
-    content.flatMap((part) => (part.type === 'image_result' ? [part.attachment_id] : [])),
+    content.flatMap((part) =>
+      part.type === 'image_result' && !part.placement ? [part.attachment_id] : [],
+    ),
   ).size
   const msgStatus =
     a.state === 'completed' ? 'complete' : a.state === 'failed' ? 'error' : 'interrupted'
@@ -259,7 +259,10 @@ export async function finalizeRun(a: FinalizeArgs): Promise<void> {
       message: a.errorMessage ?? '生成失败',
       ...(terminalErrorCode ? { code: terminalErrorCode } : {}),
       ...(errorDetail ? { detail: errorDetail } : {}),
-      ...(a.discardPartialOutput ? { discardPartialOutput: true } : {}),
+      // 有些上游只在失败终态补齐正文或引用。和成功终态一样同步本轮最终可见内容。
+      ...(a.text ? { text: a.text } : {}),
+      ...(a.processSteps.length ? { processSteps: a.processSteps } : {}),
+      ...(a.annotations.length ? { annotations: a.annotations } : {}),
     })
   } else if (a.state === 'canceled') {
     a.persistEmit(RUN_EVENT_TYPE.canceled, { state: 'canceled', reasoningDurationMs })

@@ -1,17 +1,19 @@
-import type { MessageUsage, ProcessStep, UrlCitation } from '@shared/types/domain'
+import type {
+  ContentPart,
+  ImagePlacement,
+  MessageUsage,
+  ProcessStep,
+  UrlCitation,
+} from '@shared/types/domain'
 import { RUN_EVENT_TYPE } from '@shared/types/events'
 import {
   geminiCitation,
   mapGeminiUsage,
-  resolveGroundingRedirect,
+  resolveGeminiCitations,
   type GeminiStep,
 } from '../provider/gemini'
-import {
-  GeminiStreamAccumulator,
-  geminiErrorFromObject,
-  isGeminiBlockedError,
-} from '../provider/gemini-stream'
-import { classifyGeminiTerminal } from '../provider/gemini-terminal'
+import { GeminiStreamAccumulator } from '../provider/gemini-stream'
+import { classifyGeminiTerminal, isGeminiBlockedError } from '../provider/gemini-terminal'
 import { addMessageUsage } from '../provider/usage'
 import { providerClientFromRow } from '../provider/client'
 import { UpstreamError } from '../provider/errors'
@@ -23,6 +25,7 @@ import {
 import type { AttemptResult } from './finalize'
 import type { EngineContext, RunExecution } from './types'
 import { executeRun, type RunAttemptRuntime } from './execute-run'
+import { storeGeneratedImageAttachment } from './generated-images'
 import { ToolStepTracker } from './tool-steps'
 
 /** 长输出由服务端按 64K 分段；超过 max_output_tokens 所需段数说明上游状态异常。 */
@@ -86,9 +89,8 @@ async function runGeminiAttempt(
   const processSteps: ProcessStep[] = []
   const reasoningStepByPartKey = new Map<string, Extract<ProcessStep, { kind: 'reasoning' }>>()
   const annotations: UrlCitation[] = []
+  const images: Extract<ContentPart, { type: 'image_result' }>[] = []
   const toolSteps = new ToolStepTracker(processSteps, persistEmit)
-  /** 同一来源常被多处引用，跳转链接只解析一次。 */
-  const resolvedCitationUrls = new Map<string, Promise<string>>()
   let usage = { ...EMPTY_USAGE }
   let state: 'completed' | 'incomplete' | 'failed' | 'canceled'
   let incompleteReason: string | null = null
@@ -97,22 +99,12 @@ async function runGeminiAttempt(
   let errorCode: string | null = null
   let httpStatus: number | null = null
   let upstreamResponseId: string | null = null
-  let blocked = false
   /**
    * 与 Anthropic 引擎相同：model_output 流出时无法预知其后是否还有工具调用。正文先照常下发，
-   * 随后一旦出现工具调用，就把上一个工具调用之后的全部正文改归 commentary。跨续跑分段保留。
+   * 随后出现工具调用时，把尚未配图的前置说明改归 commentary。跨续跑分段保留。
    */
   let pendingAnswer: { itemId: string; processStepIndex: number } | null = null
   const rawSteps: GeminiStep[] = []
-
-  const resolveCitationUrl = (url: string): Promise<string> => {
-    let resolved = resolvedCitationUrls.get(url)
-    if (!resolved) {
-      resolved = resolveGroundingRedirect(url)
-      resolvedCitationUrls.set(url, resolved)
-    }
-    return resolved
-  }
 
   try {
     const client = providerClientFromRow(ctx.provider, upstreamResponseTiming)
@@ -138,7 +130,10 @@ async function runGeminiAttempt(
             sensitiveProviderContent.add(value),
           )
           for (const effect of accumulator.accept(event)) {
-            if (effect.type === 'text') {
+            if (
+              effect.type === 'text' ||
+              (effect.type === 'image' && effect.callId === undefined)
+            ) {
               if (!pendingAnswer) {
                 pendingAnswer = {
                   itemId: `gemini-text-${hop}:${effect.index}`,
@@ -146,13 +141,41 @@ async function runGeminiAttempt(
                 }
                 persistEmit(RUN_EVENT_TYPE.answerStarted, { itemId: pendingAnswer.itemId })
               }
-              text += effect.delta
-              persistEmit('response.output_text.delta', {
-                item_id: pendingAnswer.itemId,
-                delta: effect.delta,
+              if (effect.type === 'text') {
+                text += effect.delta
+                persistEmit('response.output_text.delta', {
+                  item_id: pendingAnswer.itemId,
+                  delta: effect.delta,
+                })
+                continue
+              }
+            }
+            if (effect.type === 'image') {
+              const image = storeGeneratedImageAttachment({
+                b64Json: effect.data,
+                userId: ctx.run.userId,
+                messageId: ctx.assistantMessage.id,
+                filenamePrefix: `gemini-${images.length + 1}`,
+              })
+              const placement: ImagePlacement =
+                effect.callId !== undefined
+                  ? { kind: 'code', codeIndex: toolSteps.codeIndex(effect.callId) }
+                  : { kind: 'inline', textOffset: text.length }
+              images.push({
+                type: 'image_result',
+                attachment_id: image.attachmentId,
+                mime: image.mime,
+                placement,
+              })
+              // 复用图片附件的重试清理机制，按 placement 区分正文、工具输出和独立生图。
+              persistEmit('image.generation.completed', {
+                attachmentId: image.attachmentId,
+                mime: image.mime,
+                placement,
               })
             } else if (effect.type === 'tool_call_start') {
-              if (pendingAnswer) {
+              // 图文混排已形成可交付的正文，后续工具调用不能撤回插图的文字定位。
+              if (pendingAnswer && !images.some((image) => image.placement?.kind === 'inline')) {
                 processSteps.splice(pendingAnswer.processStepIndex, 0, {
                   kind: 'commentary',
                   text,
@@ -183,21 +206,22 @@ async function runGeminiAttempt(
                 summary_index: 0,
               })
             } else if (effect.type === 'citation') {
-              // 注释在所属 model_output 的文本之后到达，此时该 step 的文本正好位于正文末尾。
+              // 注释到达时，所属文本块位于正文末尾。
               const citation = geminiCitation(
                 effect.annotation,
-                effect.stepText,
-                text.length - effect.stepText.length,
+                effect.blockText,
+                text.length - effect.blockText.length,
               )
               if (citation) {
-                const resolved = { ...citation, url: await resolveCitationUrl(citation.url) }
-                annotations.push(resolved)
-                persistEmit('response.output_text.annotation.added', { annotation: resolved })
+                annotations.push(citation)
+                persistEmit('response.output_text.annotation.added', { annotation: citation })
               }
             } else {
               toolSteps.apply(effect)
             }
           }
+          // 终态已携带完整用量，后续传输层断开不应覆盖它或触发重新生成。
+          if (accumulator.receivedTerminalEvent) break
         }
       } finally {
         // 流内报错或断流时也保留已经上报的用量，重试不会抹去失败尝试的成本。
@@ -212,10 +236,6 @@ async function runGeminiAttempt(
       rawSteps.push(...accumulator.finish())
       finalStatus = accumulator.status
 
-      if (finalStatus === 'failed' && accumulator.errors.length > 0) {
-        blocked = accumulator.errors.some(isGeminiBlockedError)
-        throw geminiErrorFromObject(accumulator.errors[0], 'Gemini 生成失败')
-      }
       if (finalStatus !== 'requires_continuation') break
       if (!accumulator.continuationToken || hop >= MAX_CONTINUATION_HOPS - 1) {
         throw new UpstreamError({
@@ -260,15 +280,11 @@ async function runGeminiAttempt(
         ? redactProviderOpaqueContent(upstreamError.code, [...sensitiveProviderContent])
         : null
       httpStatus = upstreamError?.status ?? null
+      if (isGeminiBlockedError(upstreamError)) {
+        errorType = 'content_filter'
+        errorMessage = '模型的安全策略已停止本次生成。'
+      }
     }
-  }
-
-  if (blocked) {
-    // 内容被安全策略拦截：丢弃已展示的部分输出，与 Anthropic 拒绝的处理一致。
-    text = ''
-    annotations.length = 0
-    processSteps.length = 0
-    rawSteps.length = 0
   }
 
   const truncatedWithUnresolvedToolCall = state === 'incomplete' && hasUnresolvedToolCall(rawSteps)
@@ -280,9 +296,14 @@ async function runGeminiAttempt(
     model: ctx.model,
     state,
     text,
-    ...(blocked ? { content: [] } : {}),
+    ...(images.length
+      ? { content: [...(text ? [{ type: 'output_text' as const, text }] : []), ...images] }
+      : {}),
     processSteps,
-    annotations,
+    annotations:
+      state === 'completed' || state === 'incomplete'
+        ? await resolveGeminiCitations(annotations, ctx.abortController.signal)
+        : annotations,
     usage,
     incompleteReason,
     errorMessage,
@@ -291,7 +312,6 @@ async function runGeminiAttempt(
     httpStatus,
     upstreamResponseId,
     providerReplayContext: truncatedWithUnresolvedToolCall ? null : replayContext(ctx, rawSteps),
-    discardPartialOutput: blocked,
     startedAt,
     upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,
     persistEmit,

@@ -22,6 +22,7 @@ import {
   type LiveSearchStep,
 } from '../sse/eventReducer'
 import { CodeStepContent, CodeStepIcon } from './CodeStep'
+import { ResultImage } from './ResultImage'
 import { Markdown } from './Markdown'
 import {
   activeSearchLabelOf,
@@ -272,6 +273,9 @@ const CodeRow = memo(function CodeRow({ step, animate }: { step: LiveCodeStep; a
       </span>
       <div className="min-w-0">
         <CodeStepContent step={step} />
+        {step.imageUrls?.map((src) => (
+          <ResultImage key={src} src={src} compact />
+        ))}
       </div>
     </li>
   )

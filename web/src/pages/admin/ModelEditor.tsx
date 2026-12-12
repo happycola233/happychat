@@ -1237,11 +1237,12 @@ function ModelEditorForm({
                 <code className="font-mono">code_execution_*</code>{' '}
                 沙箱；删除模板后，即使打开开关也不会暗中补回。日期后缀是官方固定的工具协议版本，不是失效日期；默认不设置{' '}
                 <code className="font-mono">max_uses</code>
-                ，不人为限制单次搜索次数。默认模板为搜索与抓取设置{' '}
+                ，不限制单次请求中的搜索次数。支持在代码里调用工具的型号默认使用{' '}
                 <code className="font-mono">
                   allowed_callers: ["{ANTHROPIC_CODE_EXECUTION_TOOL_TYPE}"]
                 </code>
-                ，模型在沙箱代码中批量搜索、抓取并过滤后再读入结果；关闭代码执行时，本次请求会移除其中的代码执行调用方，改为由模型直接调用。其他工具始终原样下发。
+                ，模型可以在沙箱内批量检索并筛选网页。关闭代码执行或使用 Haiku 4.5
+                时，模型会直接调用搜索与网页抓取。Haiku 4.5 仍可单独运行代码。
               </p>
             ) : kind === 'gemini' ? (
               <div className="space-y-1 text-xs leading-5 text-neutral-400">

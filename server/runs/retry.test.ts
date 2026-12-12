@@ -1075,8 +1075,8 @@ describe('整次生成自动重试与审计', () => {
     vi.stubGlobal('fetch', fetch)
     await drain(engines[kind](ctx), 6000)
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(snapshot(ctx).live.text).toBe('')
-    expect(snapshot(ctx).message.content).toEqual([])
+    expect(snapshot(ctx).live.text).toBe('部分内容')
+    expect(snapshot(ctx).message.content).toMatchObject([{ type: 'output_text', text: '部分内容' }])
     expect(snapshot(ctx).logs[0]?.terminalReason).toBe('refusal')
   })
   it('已收到 HTTP 错误前没有连接成功，网络失败不伪造 HTTP 状态', async () => {

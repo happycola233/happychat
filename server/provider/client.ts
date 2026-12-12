@@ -27,6 +27,7 @@ interface GeminiCatalogModel {
   inputTokenLimit?: number
   outputTokenLimit?: number
   supportedGenerationMethods?: string[]
+  supportedOutputModalities?: string[]
 }
 
 /**
@@ -120,6 +121,15 @@ export class ProviderClient {
       for (const model of page.models ?? []) {
         const id = model.name?.replace(/^models\//, '')
         if (!id) continue
+        // TTS 也提供 generateContent。官方目录未返回模态时按专用型号名识别。
+        if (/(?:^|-)tts(?:-|$)/i.test(id)) continue
+        if (
+          Array.isArray(model.supportedOutputModalities) &&
+          !model.supportedOutputModalities.some(
+            (mode) => typeof mode === 'string' && mode.toLowerCase() === 'text',
+          )
+        )
+          continue
         if (
           model.supportedGenerationMethods &&
           !model.supportedGenerationMethods.includes('generateContent')

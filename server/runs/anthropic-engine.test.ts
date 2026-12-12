@@ -756,7 +756,7 @@ describe('runAnthropicEngine', () => {
     expect(secondRequest.messages[3]?.role).toBe('assistant')
   })
 
-  it('refusal 作为失败终结，丢弃全部部分输出但保留 usage', async () => {
+  it('refusal 保留正文、思考、搜索、引用和用量，不回放失败轮次的签名', async () => {
     const fixture = await createFixture()
     vi.stubGlobal(
       'fetch',
@@ -774,7 +774,7 @@ describe('runAnthropicEngine', () => {
           {
             type: 'content_block_delta',
             index: 0,
-            delta: { type: 'thinking_delta', thinking: '作废思考' },
+            delta: { type: 'thinking_delta', thinking: '部分思考' },
           },
           {
             type: 'content_block_delta',
@@ -795,7 +795,7 @@ describe('runAnthropicEngine', () => {
           {
             type: 'content_block_delta',
             index: 1,
-            delta: { type: 'input_json_delta', partial_json: '{"query":"discarded query"}' },
+            delta: { type: 'input_json_delta', partial_json: '{"query":"example query"}' },
           },
           { type: 'content_block_stop', index: 1 },
           {
@@ -816,7 +816,7 @@ describe('runAnthropicEngine', () => {
           {
             type: 'content_block_delta',
             index: 3,
-            delta: { type: 'text_delta', text: '作废正文' },
+            delta: { type: 'text_delta', text: '部分正文' },
           },
           {
             type: 'content_block_delta',
@@ -825,7 +825,7 @@ describe('runAnthropicEngine', () => {
               type: 'citations_delta',
               citation: {
                 type: 'web_search_result_location',
-                url: 'https://example.com/discarded',
+                url: 'https://example.com/partial',
                 title: 'Discarded',
               },
             },
@@ -862,9 +862,12 @@ describe('runAnthropicEngine', () => {
 
     expect(storedMessage).toMatchObject({
       status: 'error',
-      content: [],
-      processSteps: [],
-      annotations: null,
+      content: [{ type: 'output_text', text: '部分正文' }],
+      processSteps: [
+        { kind: 'reasoning', text: '部分思考' },
+        { kind: 'search', action: { queries: ['example query'] } },
+      ],
+      annotations: [{ url: 'https://example.com/partial' }],
       providerReplayContext: null,
       inputTokens: 7,
       outputTokens: 9,
@@ -884,7 +887,8 @@ describe('runAnthropicEngine', () => {
       data: {
         state: 'failed',
         message: '模型拒绝了此请求，请调整内容后重试。',
-        discardPartialOutput: true,
+        code: 'refusal',
+        text: '部分正文',
       },
     })
   })
@@ -961,7 +965,6 @@ describe('runAnthropicEngine', () => {
         message: '模型请求了本站不支持的客户端工具，生成已停止。',
       },
     })
-    expect(eventTypes.at(-1)?.data).not.toHaveProperty('discardPartialOutput')
   })
 
   it('仅对含未解决客户端或服务端工具调用的截断响应丢弃 replay', async () => {

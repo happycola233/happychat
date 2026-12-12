@@ -387,6 +387,7 @@ describe('runChatEngine', () => {
     {
       label: 'refusal',
       events: [
+        chatChunk({ reasoningContent: 'thought', content: 'partial' }),
         chatChunk({ refusal: 'I cannot help with that.' }),
         chatChunk({ finishReason: 'stop' }),
       ],
@@ -402,8 +403,10 @@ describe('runChatEngine', () => {
     expect(storedRun?.errorMessage).toBeTruthy()
     expect(storedMessage).toMatchObject({ status: 'error' })
     if (label === 'content_filter' || label === 'refusal') {
-      expect(storedMessage?.content).toEqual([])
+      expect(storedMessage?.content).toEqual([{ type: 'output_text', text: 'partial' }])
     }
+    if (label === 'refusal')
+      expect(storedMessage?.processSteps).toEqual([{ kind: 'reasoning', text: 'thought' }])
     expect(usageLog).toMatchObject({ success: false })
   })
 

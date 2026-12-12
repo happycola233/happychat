@@ -51,7 +51,7 @@ describe('Anthropic model presets', () => {
     expect(anthropicModelProfile('claude-sonnet-5').canDisableThinking).toBe(true)
   })
 
-  it('默认配备沙箱：搜索与抓取只在代码中调用，不限制搜索次数', () => {
+  it('默认配备沙箱，支持程序化调用的模型用代码检索，Haiku 4.5 直接联网', () => {
     const expectedTools = [
       {
         type: 'web_search_20260318',
@@ -67,6 +67,10 @@ describe('Anthropic model presets', () => {
       { type: 'code_execution_20260521', name: 'code_execution' },
     ]
     expect(createAnthropicDefaultHardParams('claude-opus-5-5').tools).toEqual(expectedTools)
-    expect(createAnthropicDefaultHardParams('claude-haiku-4-5').tools).toEqual(expectedTools)
+    expect(createAnthropicDefaultHardParams('claude-haiku-4-5').tools).toEqual([
+      { ...expectedTools[0], allowed_callers: ['direct'] },
+      { ...expectedTools[1], allowed_callers: ['direct'] },
+      expectedTools[2],
+    ])
   })
 })

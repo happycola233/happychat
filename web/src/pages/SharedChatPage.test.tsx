@@ -27,6 +27,52 @@ function userMessage(text: string): MessageDTO {
 }
 
 describe('shared user message', () => {
+  it.each([
+    ['content_filter', 'safety', '安全策略'],
+    ['refusal', null, '拒绝继续生成'],
+    ['content_filter', null, '安全策略'],
+  ])(
+    '图文按原顺序展示，图片只使用分享地址，%s 提示跟在部分回答后面（%s）',
+    (errorType, errorCode, reason) => {
+      const html = renderToStaticMarkup(
+        <SharedMessage
+          m={{
+            ...userMessage(''),
+            role: 'assistant',
+            status: 'error',
+            content: [
+              { type: 'output_text', text: '图前图后' },
+              {
+                type: 'image_result',
+                attachment_id: 'chart',
+                placement: { kind: 'inline', textOffset: 2 },
+              },
+            ],
+            errorMessage: '已停止',
+            errorDetail: {
+              errorType,
+              errorCode,
+              httpStatus: 200,
+              retryCount: 0,
+            },
+          }}
+          token="share-token"
+          showCost={false}
+          costDisplay={{ currency: 'USD', usdToCnyRate: null }}
+        />,
+      )
+      // React 会在正文前输出预加载链接，顺序只看实际显示的 img 元素。
+      const image = html.indexOf('<img ')
+      expect(html).toContain('src="/api/shares/share-token/attachments/chart"')
+      expect(html.indexOf('图前')).toBeGreaterThan(-1)
+      expect(image).toBeGreaterThan(html.indexOf('图前'))
+      expect(html.indexOf('图后')).toBeGreaterThan(image)
+      expect(html.indexOf(reason!)).toBeGreaterThan(html.indexOf('图后'))
+      expect(html).not.toContain('/api/attachments/')
+      expect(html.match(/<img /g)).toHaveLength(1)
+    },
+  )
+
   it('allows an uninterrupted URL to wrap inside the message bubble', () => {
     const html = renderToStaticMarkup(
       <SharedMessage

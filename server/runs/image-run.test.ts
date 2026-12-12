@@ -120,6 +120,118 @@ async function createFixture() {
 }
 
 describe('runImageEngine audit outcome', () => {
+  it.each([false, true])(
+    '生图后续被拒绝时保留最后可见图片，仅成品计数（已完成 %s）',
+    async (completed) => {
+      const fixture = await createFixture()
+      providerMocks.createImageStream.mockImplementation(async function* () {
+        for (const index of [0, 1]) {
+          yield {
+            type: 'image_generation.partial_image',
+            data: { b64_json: 'iVBORw0KGgo=', partial_image_index: index },
+          }
+        }
+        if (completed) {
+          yield {
+            type: 'image_generation.completed',
+            data: { b64_json: 'iVBORw0KGgo=', usage: { output_tokens: 30, total_tokens: 30 } },
+          }
+        }
+        yield { type: 'error', data: { code: 'moderation_blocked', message: 'blocked' } }
+      })
+      await runOnSingleRoute(dbClient.db, schema, imageRun.runImageEngine, {
+        ...fixture,
+        body: { stream: true },
+        abortController: new AbortController(),
+      })
+      const { db } = dbClient
+      const message = db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.id, fixture.assistantMessage.id))
+        .get()
+      const files = db
+        .select()
+        .from(schema.attachments)
+        .where(eq(schema.attachments.messageId, fixture.assistantMessage.id))
+        .all()
+      expect(files).toHaveLength(1)
+      expect(message?.status).toBe('error')
+      expect(message?.content).toMatchObject([
+        { type: 'image_result', attachment_id: files[0]!.id },
+      ])
+      if (completed) expect(message?.content[0]).not.toHaveProperty('placement')
+      else expect(message?.content[0]).toMatchObject({ placement: { kind: 'preview' } })
+      const log = db
+        .select()
+        .from(schema.usageLogs)
+        .where(eq(schema.usageLogs.runId, fixture.run.id))
+        .get()
+      expect(log).toMatchObject({
+        success: false,
+        terminalReason: 'content_filter',
+        generatedImageCount: completed ? 1 : 0,
+        outputTokens: completed ? 30 : 0,
+      })
+    },
+  )
+
+  it('Responses 已完成的图片和另一个调用的最新预览都能在拒绝后查看', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'responses'
+    providerMocks.createResponseStream.mockImplementation(async function* () {
+      yield {
+        type: 'response.output_item.done',
+        data: {
+          output_index: 0,
+          item: {
+            type: 'image_generation_call',
+            id: 'done-image',
+            result: 'iVBORw0KGgo=',
+            status: 'completed',
+          },
+        },
+      }
+      yield {
+        type: 'response.image_generation_call.partial_image',
+        data: {
+          output_index: 1,
+          item_id: 'preview',
+          partial_image_index: 0,
+          partial_image_b64: 'iVBORw0KGgo=',
+        },
+      }
+      yield { type: 'response.refusal.done', data: { refusal: 'declined' } }
+      yield { type: 'response.completed', data: { response: { status: 'completed', output: [] } } }
+    })
+    const engine = await import('./engine')
+    await runOnSingleRoute(dbClient.db, schema, engine.runEngine, {
+      ...fixture,
+      body: { tools: [{ type: 'image_generation' }] },
+      abortController: new AbortController(),
+    })
+    const { db } = dbClient
+    const message = db
+      .select()
+      .from(schema.messages)
+      .where(eq(schema.messages.id, fixture.assistantMessage.id))
+      .get()
+    expect(message?.content).toMatchObject([
+      { type: 'image_result' },
+      { type: 'image_result', placement: { kind: 'preview' } },
+    ])
+    expect(
+      db
+        .select()
+        .from(schema.attachments)
+        .where(eq(schema.attachments.messageId, fixture.assistantMessage.id))
+        .all(),
+    ).toHaveLength(2)
+    expect(
+      db.select().from(schema.usageLogs).where(eq(schema.usageLogs.runId, fixture.run.id)).get(),
+    ).toMatchObject({ terminalReason: 'refusal', generatedImageCount: 1 })
+  })
+
   it('counts all returned images at a fixed unit price and keeps the frozen bill after edits', async () => {
     const fixture = await createFixture()
     fixture.model.pricing = {

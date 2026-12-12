@@ -42,7 +42,12 @@ export class UpstreamError extends Error {
 }
 
 interface UpstreamErrorBody {
-  error?: { message?: string; type?: string; code?: string; param?: string }
+  error?: { message?: unknown; type?: unknown; code?: unknown }
+}
+
+/** 部分兼容网关使用数字状态码，进入脱敏和重试逻辑前统一转为字符串。 */
+export function upstreamCode(value: unknown): string | undefined {
+  return typeof value === 'number' || typeof value === 'string' ? String(value) : undefined
 }
 
 /** 拼进用户文案的上游原文上限；完整原文仍在 rawMessage 中供管理员诊断。 */
@@ -129,15 +134,15 @@ export async function toUpstreamError(res: Response): Promise<UpstreamError> {
   try {
     rawMessage = await res.text()
     body = JSON.parse(rawMessage) as UpstreamErrorBody
-    rawMessage = body?.error?.message
+    rawMessage = typeof body?.error?.message === 'string' ? body.error.message : undefined
   } catch {
     // 非 JSON 错误正文保留供诊断，HTML 由友好文案映射过滤。
   }
   const err = body?.error
   return new UpstreamError({
     status: res.status,
-    type: err?.type,
-    code: err?.code,
+    type: typeof err?.type === 'string' ? err.type : undefined,
+    code: upstreamCode(err?.code),
     rawMessage,
     retryAfterMs: retryAfterMs(res.headers.get('retry-after')),
   })

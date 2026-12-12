@@ -1,5 +1,23 @@
 import type { RunErrorIdentity } from '../types/domain'
 
+const GEMINI_BLOCKED_CODES = [
+  'safety',
+  'recitation',
+  'language',
+  'prohibited_content',
+  'spii',
+  'blocklist',
+  'content_blocked',
+  'image_safety',
+  'image_prohibited_content',
+  'image_recitation',
+  'image_other',
+]
+
+export function isGeminiBlockedCode(code: unknown): boolean {
+  return typeof code === 'string' && GEMINI_BLOCKED_CODES.includes(code)
+}
+
 /**
  * 面向使用者的失败原因类别。服务端据此生成原因文案，聊天界面据此补充处理建议，
  * 两端共用同一份判定，避免“上游已明确告知原因，界面却只显示参数有误”。
@@ -53,13 +71,7 @@ const SPECIFIC_ERROR_IDS: Partial<Record<RunErrorKind, readonly string[]>> = {
     'invalid_prompt',
     'bio_policy',
     'misalignment_policy_violation',
-    // Gemini Interactions 的生成拦截码。
-    'safety',
-    'recitation',
-    'prohibited_content',
-    'spii',
-    'blocklist',
-    'content_blocked',
+    ...GEMINI_BLOCKED_CODES,
   ],
   // OpenAI 的余额/支出上限会以 HTTP 429 返回，必须先于限流判定。
   billing: [
@@ -156,6 +168,17 @@ export function classifyRunError(error: RunErrorIdentity): RunErrorKind {
     lookup(GENERIC_ERROR_IDS, ids) ??
     'other'
   )
+}
+
+/** 拒绝和过滤可出现在 type 或 code，重试、计量和界面都使用同一份判定。 */
+export function answerStopReason(
+  errorType?: string | null,
+  errorCode?: string | null,
+): 'refusal' | 'content_filter' | null {
+  if (errorType === 'refusal' || errorCode === 'refusal') return 'refusal'
+  return [errorCode, errorType].some((id) => id && SPECIFIC_ERROR_IDS.content_blocked?.includes(id))
+    ? 'content_filter'
+    : null
 }
 
 /** 只有上游明确返回的错误状态值得展示；连接失败与流内错误的 0/200 只会造成误解。 */

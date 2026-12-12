@@ -160,6 +160,25 @@ describe('upstream request preview', () => {
     },
   )
 
+  it('Gemini 预览识别 generation_config 中的采样参数和独立的代码执行开关', () => {
+    const result = buildRequestPreview(
+      { ...provider, protocol: 'gemini' },
+      parsePreview({
+        model: {
+          ...baseModel,
+          kind: 'gemini',
+          modelId: 'gemini-2.5-flash',
+          defaultParams: { temperature: 0.3, top_p: 0.9 },
+          hardParams: { tools: [{ type: 'code_execution' }] },
+        },
+        userParams: { code_execution: false },
+      }),
+    )
+    expect(result.body.generation_config).toMatchObject({ temperature: 0.3, top_p: 0.9 })
+    expect(result.parameters.filter((p) => p.source === '本次不发送')).toEqual([])
+    expect(result.body.tools).toBeUndefined()
+  })
+
   it('uses Anthropic system, messages and thinking rules', () => {
     const input = parsePreview({
       model: {

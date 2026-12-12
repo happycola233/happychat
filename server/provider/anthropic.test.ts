@@ -262,8 +262,13 @@ describe('buildAnthropicBody', () => {
       thinking: { type: 'adaptive', display: 'summarized' },
       output_config: { effort: 'high' },
       tools: [
-        { type: 'web_search_20260318', name: 'web_search' },
-        { type: 'web_fetch_20260318', name: 'web_fetch', citations: { enabled: true } },
+        { type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] },
+        {
+          type: 'web_fetch_20260318',
+          name: 'web_fetch',
+          citations: { enabled: true },
+          allowed_callers: ['direct'],
+        },
       ],
     })
     expect(enabled).not.toHaveProperty('temperature')
@@ -492,10 +497,49 @@ describe('Anthropic 程序化工具调用', () => {
       stream: true,
     })
     expect(body.tools).toEqual([
-      { type: 'web_search_20260318', name: 'web_search' },
-      { type: 'web_fetch_20260318', name: 'web_fetch', citations: { enabled: true } },
+      { type: 'web_search_20260318', name: 'web_search', allowed_callers: ['direct'] },
+      {
+        type: 'web_fetch_20260318',
+        name: 'web_fetch',
+        citations: { enabled: true },
+        allowed_callers: ['direct'],
+      },
     ])
   })
+
+  it('未填 allowed_callers 的联网工具也不能绕过代码执行开关', () => {
+    const search = { type: 'web_search_20260209', name: 'web_search' }
+    const body = buildAnthropicBody({
+      model: model({ hardParams: { tools: [search] } }),
+      messages: [],
+      instructions: null,
+      userParams: { web_search: true, code_execution: false },
+      stream: true,
+    })
+    expect(body.tools).toEqual([{ ...search, allowed_callers: ['direct'] }])
+  })
+
+  it.each([
+    { modelId: 'claude-haiku-4-5-20251001', upstreamModelId: null },
+    { modelId: 'alias', upstreamModelId: 'claude-haiku-4-5' },
+  ])(
+    'Haiku 4.5 保留单独的沙箱，旧模板的搜索和抓取也直接调用 ($modelId)',
+    ({ modelId, upstreamModelId }) => {
+      const body = buildAnthropicBody({
+        model: { ...haikuWithSandbox(), modelId },
+        upstreamModelId,
+        messages: [],
+        instructions: null,
+        userParams: { web_search: true },
+        stream: true,
+      })
+      expect(body.tools).toEqual([
+        { ...programmaticTools[0], allowed_callers: ['direct'] },
+        { ...programmaticTools[1], allowed_callers: ['direct'] },
+        programmaticTools[2],
+      ])
+    },
+  )
 
   it('移除代码执行调用方时保留工具上其他显式调用方', () => {
     const customTool = {

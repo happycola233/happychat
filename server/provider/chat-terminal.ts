@@ -4,7 +4,6 @@ export interface ChatTerminalOutcome {
   state: ChatTerminalState
   incompleteReason: string | null
   errorType: string | null
-  discardPartialOutput: boolean
 }
 
 interface ClassifyChatTerminalInput {
@@ -22,7 +21,6 @@ export function classifyChatTerminal(input: ClassifyChatTerminalInput): ChatTerm
       state: 'failed',
       incompleteReason: null,
       errorType: 'refusal',
-      discardPartialOutput: true,
     }
   }
   if (input.toolCallObserved) {
@@ -30,7 +28,6 @@ export function classifyChatTerminal(input: ClassifyChatTerminalInput): ChatTerm
       state: 'failed',
       incompleteReason: null,
       errorType: 'tool_calls',
-      discardPartialOutput: false,
     }
   }
 
@@ -40,21 +37,18 @@ export function classifyChatTerminal(input: ClassifyChatTerminalInput): ChatTerm
         state: 'completed',
         incompleteReason: null,
         errorType: null,
-        discardPartialOutput: false,
       }
     case 'length':
       return {
         state: 'incomplete',
         incompleteReason: 'max_output_tokens',
         errorType: null,
-        discardPartialOutput: false,
       }
     case 'content_filter':
       return {
         state: 'failed',
         incompleteReason: null,
         errorType: 'content_filter',
-        discardPartialOutput: true,
       }
     case 'tool_calls':
     case 'function_call':
@@ -62,7 +56,6 @@ export function classifyChatTerminal(input: ClassifyChatTerminalInput): ChatTerm
         state: 'failed',
         incompleteReason: null,
         errorType: 'tool_calls',
-        discardPartialOutput: false,
       }
     case null:
     case undefined:
@@ -72,20 +65,17 @@ export function classifyChatTerminal(input: ClassifyChatTerminalInput): ChatTerm
             state: 'completed',
             incompleteReason: null,
             errorType: null,
-            discardPartialOutput: false,
           }
         : {
             state: 'failed',
             incompleteReason: null,
             errorType: 'invalid_response',
-            discardPartialOutput: false,
           }
     default:
       return {
         state: 'failed',
         incompleteReason: null,
         errorType: 'unsupported_finish_reason',
-        discardPartialOutput: false,
       }
   }
 }

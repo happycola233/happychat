@@ -11,15 +11,14 @@ describe('classifyChatTerminal', () => {
   })
 
   it.each([
-    [{ refusalObserved: true }, 'refusal', true],
-    [{ finishReason: 'content_filter' }, 'content_filter', true],
-    [{ toolCallObserved: true }, 'tool_calls', false],
-    [{ finishReason: 'function_call' }, 'tool_calls', false],
-  ] as const)('归一拒绝、过滤与工具调用 %#', (input, errorType, discardPartialOutput) => {
+    [{ refusalObserved: true }, 'refusal'],
+    [{ finishReason: 'content_filter' }, 'content_filter'],
+    [{ toolCallObserved: true }, 'tool_calls'],
+    [{ finishReason: 'function_call' }, 'tool_calls'],
+  ] as const)('归一拒绝、过滤与工具调用 %#', (input, errorType) => {
     expect(classifyChatTerminal(input)).toMatchObject({
       state: 'failed',
       errorType,
-      discardPartialOutput,
     })
   })
 

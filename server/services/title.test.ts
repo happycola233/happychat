@@ -15,6 +15,7 @@ let UpstreamError: typeof import('../provider/errors').UpstreamError
 let fixtureSeq = 0
 
 const providerMocks = vi.hoisted(() => ({
+  createGeminiInteraction: vi.fn(),
   createAnthropicMessage: vi.fn(),
   createChat: vi.fn(),
   createResponse: vi.fn(),
@@ -23,6 +24,7 @@ const providerMocks = vi.hoisted(() => ({
 /** 标题调用只需要一个会返回文本与用量的假上游；其余协议共用同一批映射函数。 */
 vi.mock('../provider/client', () => ({
   providerClientFromRow: () => ({
+    createGeminiInteraction: providerMocks.createGeminiInteraction,
     createAnthropicMessage: providerMocks.createAnthropicMessage,
     createChat: providerMocks.createChat,
     createResponse: providerMocks.createResponse,
@@ -30,6 +32,7 @@ vi.mock('../provider/client', () => ({
 }))
 
 beforeEach(async () => {
+  providerMocks.createGeminiInteraction.mockReset()
   providerMocks.createAnthropicMessage.mockReset()
   providerMocks.createChat.mockReset()
   providerMocks.createResponse.mockReset()
@@ -77,7 +80,7 @@ afterAll(() => {
 const PRICING: ModelPricing = { input: 1_000_000, output: 1_000_000 }
 
 /** 用户 + 可用模型 + 一轮问答（会话尚无标题）。 */
-async function createFixture(kind: 'responses' | 'chat' | 'anthropic' = 'responses') {
+async function createFixture(kind: 'responses' | 'chat' | 'anthropic' | 'gemini' = 'responses') {
   const n = fixtureSeq++
   const userId = `title-user-${n}`
   const providerId = `title-provider-${n}`
@@ -90,7 +93,7 @@ async function createFixture(kind: 'responses' | 'chat' | 'anthropic' = 'respons
     name: 'OpenAI',
     baseUrl: 'https://example.test/v1',
     apiKey: 'key',
-    protocol: 'openai',
+    protocol: kind === 'gemini' ? 'gemini' : 'openai',
   })
   await dbClient.db.insert(schema.models).values({
     id: modelId,
@@ -682,4 +685,54 @@ describe('标题总结', () => {
       terminalReason: 'refusal',
     })
   })
+
+  it.each(['service_unavailable', 'safety'])(
+    'Gemini HTTP 200 的失败终态按 %s 判断线路并保留用量',
+    async (code) => {
+      const { userId, conversationId, modelId } = await createFixture('gemini')
+      const { db } = dbClient
+      const provider = db
+        .insert(schema.providers)
+        .values({
+          name: 'Gemini 备用',
+          protocol: 'gemini',
+          baseUrl: 'https://backup.test',
+          apiKey: 'test',
+        })
+        .returning()
+        .get()
+      db.insert(schema.modelRoutes).values({ modelId, providerId: provider.id }).run()
+      await appConfig.updateAppConfig({ titleModelId: modelId })
+      providerMocks.createGeminiInteraction
+        .mockResolvedValueOnce({
+          status: 'failed',
+          errors: [{ code }],
+          usage: { total_input_tokens: 4, total_tokens: 4 },
+        })
+        .mockResolvedValueOnce({
+          status: 'completed',
+          steps: [{ type: 'model_output', content: [{ type: 'text', text: '备用标题' }] }],
+        })
+      await title.maybeGenerateTitle(conversationId)
+      const { title: savedTitle } = await readTitleResult(userId, conversationId)
+      const logs = db
+        .select()
+        .from(schema.usageLogs)
+        .where(eq(schema.usageLogs.userId, userId))
+        .all()
+      const first = logs.find((log) => !log.success)!
+      const blocked = code === 'safety'
+      expect(logs).toHaveLength(blocked ? 1 : 2)
+      expect(savedTitle).toBe(blocked ? '新聊天' : '备用标题')
+      expect(first).toMatchObject({
+        terminalReason: blocked ? 'content_filter' : code,
+        totalTokens: 4,
+      })
+      const { routeHealth } = await import('./model-routes')
+      expect(routeHealth.snapshot(first.routeId!)).toMatchObject({
+        consecutiveFailures: blocked ? 0 : 1,
+        lastSuccessAt: null,
+      })
+    },
+  )
 })

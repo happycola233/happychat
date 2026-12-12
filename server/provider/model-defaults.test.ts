@@ -97,6 +97,19 @@ describe('inferModelDefaults', () => {
     expect(defaults.hardParams).not.toHaveProperty('tools.0.max_uses')
   })
 
+  it('目录明确不支持代码执行时，关闭沙箱并直接调用联网工具', () => {
+    const defaults = inferModelDefaults('gateway-model', 'anthropic', {
+      code_execution: { supported: false },
+    })
+    expect(defaults.capabilities.code_execution).toBe(false)
+    expect(defaults.defaultCodeExecution).toBe(false)
+    expect(defaults.hardParams.tools).toMatchObject([
+      { name: 'web_search', allowed_callers: ['direct'] },
+      { name: 'web_fetch', allowed_callers: ['direct'] },
+      { name: 'code_execution' },
+    ])
+  })
+
   it('按 Claude 代际生成可用的 thinking 模式和 effort 档位', () => {
     const sonnet46 = inferModelDefaults('claude-sonnet-4-6', 'anthropic')
     expect(sonnet46.hardParams.thinking).toEqual({

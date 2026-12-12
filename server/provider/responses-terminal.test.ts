@@ -3,7 +3,7 @@ import type { UpstreamResponse } from './upstream-types'
 import { classifyResponsesTerminal } from './responses-terminal'
 
 describe('classifyResponsesTerminal', () => {
-  it('把 completed 中的结构化 refusal 归为失败并作废部分输出', () => {
+  it('把 completed 中的结构化 refusal 归为失败', () => {
     expect(
       classifyResponsesTerminal({
         status: 'completed',
@@ -14,7 +14,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: null,
       errorType: 'refusal',
       errorCode: null,
-      discardPartialOutput: true,
     })
   })
 
@@ -24,10 +23,10 @@ describe('classifyResponsesTerminal', () => {
         { status: 'completed', output: [] },
         { eventState: 'completed', refusalObserved: true },
       ),
-    ).toMatchObject({ state: 'failed', errorType: 'refusal', discardPartialOutput: true })
+    ).toMatchObject({ state: 'failed', errorType: 'refusal' })
   })
 
-  it('把 content_filter 截断归为失败并作废部分输出', () => {
+  it('把 content_filter 截断归为失败', () => {
     expect(
       classifyResponsesTerminal({
         status: 'incomplete',
@@ -38,7 +37,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: null,
       errorType: 'content_filter',
       errorCode: null,
-      discardPartialOutput: true,
     })
   })
 
@@ -53,7 +51,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: 'max_output_tokens',
       errorType: null,
       errorCode: null,
-      discardPartialOutput: false,
     })
   })
 
@@ -68,7 +65,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: null,
       errorType: 'server_error',
       errorCode: 'server_error',
-      discardPartialOutput: false,
     })
   })
 
@@ -78,7 +74,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: null,
       errorType: 'response_failed',
       errorCode: null,
-      discardPartialOutput: false,
     })
   })
 
@@ -88,7 +83,6 @@ describe('classifyResponsesTerminal', () => {
       incompleteReason: null,
       errorType: 'invalid_response',
       errorCode: null,
-      discardPartialOutput: false,
     })
   })
 })

@@ -480,6 +480,7 @@ async function createAssistantAndRun(opts: {
       } else if (model.kind === 'anthropic') {
         body = buildAnthropicBody({
           model,
+          upstreamModelId: route.route.upstreamModelId,
           messages: buildAnthropicMessages(pathMessages, attMap),
           instructions: finalInstructions,
           userParams: effectiveUserParams,

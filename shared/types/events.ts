@@ -86,14 +86,12 @@ export interface RunDoneData {
   reasoningDurationMs?: number | null
 }
 
-export interface RunErrorData {
+export interface RunErrorData extends Pick<RunDoneData, 'text' | 'processSteps' | 'annotations'> {
   state: 'failed'
   message: string
   code?: string
   /** 与消息持久化的诊断信息一致；按 run 状态合成的终态没有该字段。 */
   detail?: MessageErrorDetail
-  /** true 表示流中先前展示的部分输出已被上游明确作废。 */
-  discardPartialOutput?: boolean
   reasoningDurationMs?: number | null
 }
 

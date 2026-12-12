@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
 import type { ContentPart } from '@shared/types/domain'
 import { attachmentUrl } from '../api/attachments'
+import { isStandaloneAttachment } from './answerImages'
 import { EditIcon } from './icons'
 import { isEditableGeneratedImage, type ImageEditSource } from './imageSource'
 import { ImagePreviewTrigger } from './ImagePreview'
@@ -20,9 +21,7 @@ export function AttachmentParts({
   generationDurationMs?: number | null
   align?: 'start' | 'end'
 }) {
-  const parts = content.filter(
-    (p) => p.type === 'input_image' || p.type === 'input_file' || p.type === 'image_result',
-  )
+  const parts = content.filter(isStandaloneAttachment)
   if (parts.length === 0) return null
   const singleGeneratedImage = parts.filter((p) => p.type === 'image_result').length === 1
   return (

@@ -4,6 +4,8 @@ import type {
   ImageGenerationDetails,
   MessageErrorDetail,
   ProcessStep,
+  PositionedImage,
+  ImagePlacement,
   SearchAction,
   UrlCitation,
   XSearchActionType,
@@ -74,7 +76,13 @@ export type LiveProcessStep =
       action: SearchAction | null
     }
   /** 一次服务端代码执行；代码可能晚于调用出现，结果到达前为 running。 */
-  | { kind: 'code'; id: string; status: 'running' | 'completed'; execution: CodeExecution }
+  | {
+      kind: 'code'
+      id: string
+      status: 'running' | 'completed'
+      execution: CodeExecution
+      imageUrls?: string[]
+    }
 
 export type LiveSearchStep = Extract<LiveProcessStep, { kind: 'search' }>
 export type LiveCodeStep = Extract<LiveProcessStep, { kind: 'code' }>
@@ -119,6 +127,7 @@ export function persistedReasoningStarted(
 }
 
 export interface LiveMessage {
+  positionedImages?: PositionedImage[]
   retry?: RunRetryData
   text: string
   /** 当前展示的是摘要还是上游明文推理；摘要一旦出现便覆盖并抑制 raw 通道。 */
@@ -133,6 +142,7 @@ export interface LiveMessage {
   /** 输出或上下文预算耗尽的原因；run.done 之后立即可见，不依赖详情补刷。 */
   incompleteReason: string | null
   error?: string
+  errorCode?: string
   errorDetail?: MessageErrorDetail
   imageStatus?: 'generating' | 'done'
   imageGenerations: LiveImageGeneration[]
@@ -478,26 +488,6 @@ function finishReasoning(
   return { ...s, reasoningDurationMs: Math.max(0, observedAt - s.upstreamStartedAt) }
 }
 
-/** 拒绝或内容过滤会让后端删除生成附件，这里同步清掉所有可见的部分结果引用。 */
-function clearDiscardedOutput(s: LiveMessage): LiveMessage {
-  return {
-    ...s,
-    text: '',
-    reasoningKind: null,
-    processSteps: [],
-    answerStarted: false,
-    annotations: [],
-    imageStatus: undefined,
-    imageGenerations: [],
-    imageAttachmentId: undefined,
-    imagePreviewAttachmentId: undefined,
-    imagePreviewIndex: null,
-    imagePreviewUpdatedAt: null,
-    imageRevisedPrompt: undefined,
-    imageStartedAt: null,
-  }
-}
-
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 function imageGenerationEventId(
@@ -662,6 +652,18 @@ export function reduceEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
       })
     }
     case 'image.generation.completed':
+      if (ev.data.placement) {
+        const attachmentId = str(ev.data.attachmentId)
+        if (!attachmentId) return s
+        const placement = ev.data.placement as ImagePlacement
+        const next =
+          placement.kind === 'inline' ? finishReasoning(s, observedAt, exactDurationMs) : s
+        return {
+          ...next,
+          answerStarted: next.answerStarted || placement.kind === 'inline',
+          positionedImages: [...(s.positionedImages ?? []), { attachmentId, placement }],
+        }
+      }
       return upsertImageGeneration(s, ev.data, {
         status: 'done',
         attachmentId: str(ev.data.attachmentId),
@@ -671,6 +673,7 @@ export function reduceEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
         mime: str(ev.data.mime) || undefined,
         completedAt: Date.now(),
       })
+    case 'run.error':
     case 'run.done': {
       const completed = finishReasoning(s, observedAt, exactDurationMs)
       const finalText = typeof ev.data.text === 'string' ? ev.data.text : completed.text
@@ -682,22 +685,18 @@ export function reduceEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
         answerStarted: completed.answerStarted || finalText.length > 0,
         processSteps: finalProcessSteps(completed.processSteps, ev.data.processSteps),
         annotations: finalAnnotations(ev.data.annotations, completed.annotations),
-        status: (str(ev.data.state) as LiveStatus) || 'completed',
+        status:
+          ev.type === 'run.error' ? 'failed' : (str(ev.data.state) as LiveStatus) || 'completed',
         incompleteReason: str(ev.data.incompleteReason) || null,
         retry: undefined,
+        ...(ev.type === 'run.error'
+          ? {
+              error: str(ev.data.message) || '生成失败',
+              errorCode: str(ev.data.code) || undefined,
+              errorDetail: (ev.data as Partial<RunErrorData>).detail,
+            }
+          : {}),
       }
-    }
-    case 'run.error': {
-      const failed: LiveMessage = {
-        ...finishReasoning(s, observedAt, exactDurationMs),
-        status: 'failed',
-        retry: undefined,
-        error: str(ev.data.message) || '生成失败',
-        errorDetail: (ev.data as Partial<RunErrorData>).detail,
-        processSteps: settleProcessSteps(s.processSteps),
-      }
-      if (ev.data.discardPartialOutput !== true) return failed
-      return clearDiscardedOutput(failed)
     }
     case 'run.canceled':
       return {

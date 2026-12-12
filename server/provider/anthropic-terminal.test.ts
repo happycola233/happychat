@@ -22,7 +22,6 @@ describe('classifyAnthropicTerminal', () => {
       expect(classifyAnthropicTerminal(stopReason)).toMatchObject({
         state: 'failed',
         errorType: stopReason,
-        discardPartialOutput: stopReason === 'refusal',
       })
     },
   )

@@ -467,6 +467,8 @@ export interface SearchAction {
    * Anthropic 的检索结果自带标题。回答里没有引用到的网页也在其中。
    */
   sources?: SearchSource[]
+  /** Google 返回的搜索入口，仅在发起请求的用户界面中隔离展示。 */
+  googleSearchSuggestions?: string[]
 }
 
 /** 一次检索读到的网页。 */
@@ -510,6 +512,18 @@ export interface UrlCitation {
   end_index: number
 }
 
+/** 正文图片按文本偏移量定位，工具中间图按本轮代码执行顺序定位。 */
+export type ImagePlacement =
+  | { kind: 'inline'; textOffset: number }
+  | { kind: 'code'; codeIndex: number }
+  /** 上游拒绝继续生图时保留的最后一张预览，不算成品。 */
+  | { kind: 'preview' }
+
+export interface PositionedImage {
+  attachmentId: string
+  placement: ImagePlacement
+}
+
 /** 消息内容部件，存于 messages.content。图片/文件用 attachment_id 引用，不内联 base64。 */
 export type ContentPart =
   | { type: 'input_text'; text: string }
@@ -532,6 +546,7 @@ export type ContentPart =
   | {
       type: 'image_result'
       attachment_id: string
+      placement?: ImagePlacement
       revised_prompt?: string
       /** 生成文件的 MIME；GIF / SVG 不能再作为编辑源。旧消息缺省视为位图。 */
       mime?: string

@@ -4,6 +4,14 @@ import { retryAfterMs, retryDecision, scheduleLongTimeout, waitForRetry } from '
 
 afterEach(() => vi.useRealTimers())
 describe('统一重试策略与长计时', () => {
+  it('上游明确拒绝时，即使网关同时报告服务错误也不重试', () => {
+    const policy = { ...DEFAULT_RETRY_POLICY, enabled: true, retryAfterOutput: true }
+    const failure = { status: 503, type: 'server_error', code: 'moderation_blocked' }
+    expect(retryDecision(policy, failure, 1, Date.now() + 900000, 'after_output').stopReason).toBe(
+      'not_retryable',
+    )
+  })
+
   it.each([{ code: 'upstream_http2_stream_error' }, { type: 'upstream_http2_stream_error' }])(
     'HTTP 200 内的 HTTP/2 断流受网络重试开关与预算约束：%j',
     (error) => {

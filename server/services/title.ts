@@ -16,7 +16,7 @@ import { mapAnthropicUsage, type AnthropicUsage } from '../provider/anthropic'
 import { classifyAnthropicTerminal } from '../provider/anthropic-terminal'
 import { buildChatBody, mapChatUsage } from '../provider/chat'
 import { geminiOutputText, mapGeminiUsage, type GeminiUsage } from '../provider/gemini'
-import { classifyGeminiTerminal } from '../provider/gemini-terminal'
+import { classifyGeminiTerminal, geminiFailure } from '../provider/gemini-terminal'
 import type { ChatChunk } from '../provider/chat'
 import { classifyChatTerminal } from '../provider/chat-terminal'
 import { providerClientFromRow } from '../provider/client'
@@ -59,6 +59,8 @@ async function resolveTitleModel(
 
 /** 标题调用的结果：正文、上游用量与终态，成功和失败都必须进入请求审计。 */
 interface TitleModelResult {
+  /** HTTP 成功但生成失败时，保留响应中的用量，并按实际错误判断线路健康。 */
+  failure?: UpstreamError
   text: string
   usage: MessageUsage
   success: boolean
@@ -167,10 +169,15 @@ async function callTitleModel(
       input: [{ type: 'user_input', content: [{ type: 'text', text: prompt }] }],
       store: false,
       ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
-    })) as { steps?: unknown; usage?: GeminiUsage; status?: string | null }
+    })) as { steps?: unknown; usage?: GeminiUsage; status?: string | null; errors?: unknown[] }
+    const usage = mapGeminiUsage(resp.usage)
+    if (resp.status === 'failed') {
+      const failure = geminiFailure(resp.errors)
+      return { ...failedTitleResult(failure), usage }
+    }
     return {
       text: geminiOutputText(resp.steps),
-      usage: mapGeminiUsage(resp.usage),
+      usage,
       ...titleTerminalResult(classifyGeminiTerminal(resp.status)),
     }
   }
@@ -272,14 +279,19 @@ async function logTitleUsage(
   })
 }
 
-function titleCallError(error: unknown): { errorType: string; terminalReason: string } {
-  if (error instanceof UpstreamError) {
-    return {
-      errorType: error.type ?? 'upstream_error',
-      terminalReason: error.code ?? error.type ?? 'upstream_error',
-    }
+function failedTitleResult(failure: UpstreamError): TitleModelResult {
+  return {
+    text: '',
+    usage: EMPTY_USAGE,
+    success: false,
+    outcome: 'failed',
+    failure,
+    errorType: failure.type ?? 'upstream_error',
+    terminalReason:
+      failure.type === 'content_filter'
+        ? failure.type
+        : (failure.code ?? failure.type ?? 'upstream_error'),
   }
-  return { errorType: 'upstream_error', terminalReason: 'upstream_error' }
 }
 
 async function titleLocaleForRun(conversationId: string, runId?: string): Promise<string> {
@@ -361,30 +373,24 @@ export async function maybeGenerateTitle(conversationId: string, runId?: string)
       let routeFault = false
       try {
         result = await callTitleModel(resolved.model, target, prompt, upstreamResponseTiming)
-        routeHealth.recordSuccess(target.route.id)
       } catch (error) {
         console.error('标题模型调用失败:', error)
-        const { errorType, terminalReason } = titleCallError(error)
-        result = {
-          text: '',
-          usage: EMPTY_USAGE,
-          success: false,
-          errorType,
-          outcome: 'failed',
-          terminalReason,
-        }
-        routeFault =
-          !(error instanceof UpstreamError) ||
-          isRouteFault({
-            errorType: error.type ?? null,
-            errorCode: error.code ?? null,
-            httpStatus: error.status || null,
-          })
-        if (routeFault)
-          routeHealth.recordFailure(
-            target.route.id,
-            error instanceof Error ? error.message : '标题生成失败',
-          )
+        result = failedTitleResult(
+          error instanceof UpstreamError
+            ? error
+            : new UpstreamError({ status: 0, message: '标题生成失败' }),
+        )
+      }
+      const failure = result.failure
+      if (failure) {
+        routeFault = isRouteFault({
+          errorType: failure.type ?? null,
+          errorCode: failure.code ?? null,
+          httpStatus: failure.status || null,
+        })
+        if (routeFault) routeHealth.recordFailure(target.route.id, failure.message)
+      } else if (result.success) {
+        routeHealth.recordSuccess(target.route.id)
       }
       await logTitleUsage(
         conversationId,

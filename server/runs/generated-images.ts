@@ -1,5 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm'
-import type { ImageGenerationDetails, ImageOptions } from '@shared/types/domain'
+import type { ContentPart, ImageGenerationDetails, ImageOptions } from '@shared/types/domain'
 import { db } from '../db/client'
 import { attachments, runEvents } from '../db/schema'
 import { newId } from '../lib/id'
@@ -12,6 +12,20 @@ export interface StoredGeneratedImage {
   filename: string
   byteSize: number
   storagePath: string
+}
+
+/** 保留已经向用户展示的最后一帧，较早的预览仍按原流程清理。 */
+export function retainImagePreview(
+  image: StoredGeneratedImage,
+  pendingCleanup: Set<string>,
+): ContentPart {
+  pendingCleanup.delete(image.attachmentId)
+  return {
+    type: 'image_result',
+    attachment_id: image.attachmentId,
+    mime: image.mime,
+    placement: { kind: 'preview' },
+  }
 }
 
 interface StoreGeneratedImageArgs {

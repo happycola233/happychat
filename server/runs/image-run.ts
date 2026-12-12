@@ -1,6 +1,7 @@
 import type { ContentPart, ImageGenerationUsage, MessageUsage } from '@shared/types/domain'
 import { providerClientFromRow, type ProviderClient } from '../provider/client'
-import { UpstreamError } from '../provider/errors'
+import { answerStopReason } from '@shared/util/runError'
+import { upstreamCode, UpstreamError } from '../provider/errors'
 import { collectProviderOpaqueStrings } from '../provider/opaque-content'
 import { parseImageGenerationUsage } from '../provider/image-usage'
 import { executeRun, type RunAttemptRuntime } from './execute-run'
@@ -8,6 +9,8 @@ import type { AttemptResult } from './finalize'
 import {
   describeImageGeneration,
   discardPartialImages,
+  retainImagePreview,
+  type StoredGeneratedImage,
   storeGeneratedImageAttachment,
 } from './generated-images'
 import type { EngineContext, RunExecution } from './types'
@@ -86,17 +89,16 @@ async function requestImageBatches(
  * 流式事件：生成为 image_generation.*，编辑为 image_edit.*，字段一致。
  * partial_image 只作为临时预览附件（不计张数、不进最终内容），completed 才是最终图。
  */
-async function streamImageBatches(
+async function* streamImageBatches(
   client: ProviderClient,
   ctx: EngineContext,
   onPartial: (b64Json: string, partialIndex: number | null, outputFormat: string | null) => void,
-): Promise<ImageBatch[]> {
+): AsyncGenerator<ImageBatch> {
   const signal = ctx.abortController.signal
   const stream =
     ctx.imageOperation === 'edit'
       ? client.editImageStream(ctx.body, signal)
       : client.createImageStream(ctx.body, signal)
-  const batches: ImageBatch[] = []
   for await (const event of stream) {
     const data = event.data
     const error = data.error as { type?: string; code?: string; message?: string } | undefined
@@ -104,7 +106,7 @@ async function streamImageBatches(
       throw new UpstreamError({
         status: 200,
         type: error?.type,
-        code: error?.code ?? str(data.code),
+        code: upstreamCode(error?.code ?? data.code),
         rawMessage: error?.message ?? str(data.message),
       })
     }
@@ -118,23 +120,17 @@ async function streamImageBatches(
         outputFormat,
       )
     } else if (event.type.endsWith('.completed')) {
-      batches.push({
+      // 立即交给引擎落盘，避免后续图片被拒绝时丢掉之前已完成的图片和用量。
+      yield {
         images: [{ b64Json }],
         outputFormat,
         size: str(data.size),
         quality: str(data.quality),
         background: str(data.background),
         usage: data.usage as ImageApiUsage | undefined,
-      })
+      }
     }
   }
-  if (!batches.length)
-    throw new UpstreamError({
-      message: '图片生成流意外中断',
-      status: 200,
-      type: 'incomplete_stream',
-    })
-  return batches
 }
 
 async function runImageAttempt(
@@ -154,6 +150,7 @@ async function runImageAttempt(
   const imageUsage: ImageGenerationUsage[] = []
   const content: ContentPart[] = []
   const partialAttachmentIds = new Set<string>()
+  let preview: StoredGeneratedImage | undefined
   const usage: MessageUsage = {
     inputTokens: 0,
     cacheWriteTokens: 0,
@@ -177,6 +174,7 @@ async function runImageAttempt(
           partialIndex === null ? 'partial-image-1' : `partial-image-1-${partialIndex}`,
         outputFormat,
       })
+      preview = stored
       partialAttachmentIds.add(stored.attachmentId)
       persistEmit('image.generation.partial', {
         ...SLOT,
@@ -193,9 +191,9 @@ async function runImageAttempt(
     // 以最终请求体为准：过程预览张数可能被高级 JSON 覆盖，stream 与之同源。
     const batches =
       ctx.body.stream === true
-        ? await streamImageBatches(client, ctx, savePartial)
+        ? streamImageBatches(client, ctx, savePartial)
         : await requestImageBatches(client, ctx)
-    for (const batch of batches) {
+    for await (const batch of batches) {
       usage.inputTokens += batch.usage?.input_tokens ?? 0
       usage.outputTokens += batch.usage?.output_tokens ?? 0
       usage.totalTokens += batch.usage?.total_tokens ?? 0
@@ -217,54 +215,50 @@ async function runImageAttempt(
           ctx.body,
         ),
       )
+      const generation = describeImageGeneration({
+        request: ctx.body,
+        result: {
+          size: batch.size,
+          quality: batch.quality,
+          background: batch.background,
+          output_format: batch.outputFormat,
+        },
+        operation: ctx.imageOperation ?? 'generate',
+        inputImageCount: Array.isArray(ctx.body.images) ? ctx.body.images.length : 0,
+        startedAt: generationStartedAt,
+      })
+      for (const image of batch.images) {
+        const index = content.length
+        const stored = storeGeneratedImageAttachment({
+          userId: ctx.run.userId,
+          messageId: ctx.assistantMessage.id,
+          b64Json: image.b64Json,
+          filenamePrefix: `generated-${index + 1}`,
+          outputFormat: batch.outputFormat,
+        })
+        content.push({
+          type: 'image_result',
+          attachment_id: stored.attachmentId,
+          revised_prompt: image.revisedPrompt,
+          mime: stored.mime,
+          generation,
+        })
+        persistEmit('image.generation.completed', {
+          generationId: `image-${index}`,
+          callId: null,
+          index,
+          outputIndex: null,
+          attachmentId: stored.attachmentId,
+          revisedPrompt: image.revisedPrompt ?? null,
+          mime: stored.mime,
+        })
+      }
     }
-    const images = batches.flatMap((batch) =>
-      batch.images.map((image) => ({
-        ...image,
-        outputFormat: batch.outputFormat,
-        generation: describeImageGeneration({
-          request: ctx.body,
-          result: {
-            size: batch.size,
-            quality: batch.quality,
-            background: batch.background,
-            output_format: batch.outputFormat,
-          },
-          operation: ctx.imageOperation ?? 'generate',
-          inputImageCount: Array.isArray(ctx.body.images) ? ctx.body.images.length : 0,
-          startedAt: generationStartedAt,
-        }),
-      })),
-    )
-    if (!images.length)
+    if (!content.length) {
       throw new UpstreamError({
-        message: '上游未返回图片数据',
+        message: ctx.body.stream === true ? '图片生成流意外中断' : '上游未返回图片数据',
         status: 200,
-        type: 'invalid_response',
-      })
-    for (const [index, image] of images.entries()) {
-      const stored = storeGeneratedImageAttachment({
-        userId: ctx.run.userId,
-        messageId: ctx.assistantMessage.id,
-        b64Json: image.b64Json,
-        filenamePrefix: `generated-${index + 1}`,
-        outputFormat: image.outputFormat,
-      })
-      content.push({
-        type: 'image_result',
-        attachment_id: stored.attachmentId,
-        revised_prompt: image.revisedPrompt,
-        mime: stored.mime,
-        generation: image.generation,
-      })
-      persistEmit('image.generation.completed', {
-        generationId: `image-${index}`,
-        callId: null,
-        index,
-        outputIndex: null,
-        attachmentId: stored.attachmentId,
-        revisedPrompt: image.revisedPrompt ?? null,
-        mime: stored.mime,
+        type: ctx.body.stream === true ? 'incomplete_stream' : 'invalid_response',
       })
     }
     discardPartialImages(ctx.run.id, partialAttachmentIds)
@@ -280,6 +274,11 @@ async function runImageAttempt(
       errorType = upstream?.type ?? null
       errorCode = upstream?.code ?? null
       httpStatus = upstream?.status ?? null
+      if (answerStopReason(errorType, errorCode)) {
+        if (preview && !content.length)
+          content.push(retainImagePreview(preview, partialAttachmentIds))
+        discardPartialImages(ctx.run.id, partialAttachmentIds)
+      }
     }
   }
   return {

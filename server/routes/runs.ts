@@ -60,12 +60,10 @@ function terminalDataFor(
 ): Record<string, unknown> {
   if (run.state === 'failed') {
     const terminalErrorCode = run.errorCode ?? terminalReason ?? null
-    const discardPartialOutput = terminalReason === 'refusal' || terminalReason === 'content_filter'
     return {
       state: 'failed',
       message: run.errorMessage ?? '生成失败',
       ...(terminalErrorCode ? { code: terminalErrorCode } : {}),
-      ...(discardPartialOutput ? { discardPartialOutput: true } : {}),
     } satisfies RunErrorData
   }
   if (run.state === 'incomplete') {

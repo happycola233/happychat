@@ -1,4 +1,5 @@
 import type { UsageOutcome } from '@shared/types/domain'
+import { answerStopReason } from '@shared/util/runError'
 
 interface TerminalReasonInput {
   incompleteReason?: string | null
@@ -21,9 +22,10 @@ export function terminalReasonForUsage(
   if (outcome === 'interrupted') return 'server_restart'
   if (outcome !== 'failed') return null
 
-  // 两个需要独立展示的业务原因优先于普通上游 type/code。
-  for (const reason of [details.errorCode, details.errorType]) {
-    if (reason === 'refusal' || reason === 'content_filter') return reason
-  }
-  return details.errorCode ?? details.errorType ?? 'error'
+  return (
+    answerStopReason(details.errorType, details.errorCode) ??
+    details.errorCode ??
+    details.errorType ??
+    'error'
+  )
 }

@@ -35,11 +35,13 @@ import {
   redactProviderOpaqueContent,
 } from '../provider/opaque-content'
 import { reconcileFinalResponse } from './final-response'
+import { answerStopReason } from '@shared/util/runError'
 import type { AttemptResult } from './finalize'
 import {
   describeImageGeneration,
   discardPartialImages,
-  removeGeneratedImageAttachments,
+  retainImagePreview,
+  type StoredGeneratedImage,
   storeGeneratedImageAttachment,
 } from './generated-images'
 import { buildReasoningReplayContext } from './reasoning-replay-capture'
@@ -82,6 +84,7 @@ function responseImageItems(response: UpstreamResponse | undefined): UpstreamOut
 
 interface ImageGenerationSlot {
   generationId: string
+  preview?: StoredGeneratedImage
   callId: string | null
   index: number
   outputIndex: number | null
@@ -166,7 +169,6 @@ async function runResponseAttempt(
   let upstreamResponseId: string | null = null
   let providerReplayContext: ReasoningReplayContextV1 | null = null
   let refusalObserved = false
-  let discardPartialOutput = false
   let receivedTerminalEvent = false
   const finalImages = new Map<
     string,
@@ -394,7 +396,7 @@ async function runResponseAttempt(
     provisionalRawAnswerFirstDeltaData = null
   }
 
-  const applyFinalResponse = (response: UpstreamResponse | undefined): void => {
+  const applyFinalResponse = (response: UpstreamResponse | undefined, failed: boolean): void => {
     const currentContent = authoritativeAnswerContent ?? collectAnswerContent()
     const reconciled = reconcileFinalResponse(
       {
@@ -407,6 +409,7 @@ async function runResponseAttempt(
       },
       response,
       {
+        failed,
         observedOutputItemIds: [...observedOutputItemIds],
         messagePhaseByItemId,
         searchActionByItemId: new Map(
@@ -443,6 +446,7 @@ async function runResponseAttempt(
             : `partial-image-${slot.index + 1}-${partialIndex}`,
       })
       partialImageAttachmentIds.add(stored.attachmentId)
+      slot.preview = stored
       persistEmit(
         'image.generation.partial',
         imageSlotPayload(slot, {
@@ -564,13 +568,12 @@ async function runResponseAttempt(
     response: UpstreamResponse | undefined,
   ) => {
     // failed 终态也可能携带最终 usage / response id，不能只解析成功终态。
-    applyFinalResponse(response)
-    saveResponseImages(response)
-
     const terminal = classifyResponsesTerminal(response, {
       eventState,
       refusalObserved,
     })
+    applyFinalResponse(response, terminal.state === 'failed')
+    saveResponseImages(response)
 
     if (terminal.state === 'failed') {
       providerReplayContext = null
@@ -816,7 +819,6 @@ async function runResponseAttempt(
           incompleteReason = terminalResult.terminal.incompleteReason
           errorType = terminalResult.terminal.errorType
           errorCode = terminalResult.terminal.errorCode
-          discardPartialOutput = terminalResult.terminal.discardPartialOutput
           errorMessage = terminalResult.errorMessage
           break
         }
@@ -886,25 +888,15 @@ async function runResponseAttempt(
     errorType = 'refusal'
     errorCode = null
     errorMessage = '模型拒绝了此请求，请调整内容后重试。'
-    discardPartialOutput = true
   }
 
-  if (discardPartialOutput) {
-    text = ''
-    authoritativeAnswerContent = []
-    authoritativeProcessSteps = []
-    mutableProcessSteps.length = 0
-    answerParts.length = 0
-    annotations = []
-    reasoningStepsById.clear()
-    commentaryStepsByItemId.clear()
-    searchStepsByCallId.clear()
-    answerPartsById.clear()
-    providerReplayContext = null
+  if (state === 'failed' && answerStopReason(errorType, errorCode)) {
+    for (const slot of imageSlotOrder) {
+      if (slot.preview && !finalImages.has(slot.generationId)) {
+        imageContentParts.push(retainImagePreview(slot.preview, partialImageAttachmentIds))
+      }
+    }
     cleanupPartialImages()
-    removeGeneratedImageAttachments([...finalImages.values()].map((image) => image.attachmentId))
-    finalImages.clear()
-    imageContentParts.length = 0
   }
 
   const answerContent = authoritativeAnswerContent ?? collectAnswerContent()
@@ -939,12 +931,11 @@ async function runResponseAttempt(
     errorType,
     errorCode,
     httpStatus,
-    discardPartialOutput,
     upstreamResponseId,
     providerReplayContext,
     startedAt,
     upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,
-    content: discardPartialOutput ? [] : finalContentParts,
+    content: finalContentParts,
     persistEmit,
   }
 

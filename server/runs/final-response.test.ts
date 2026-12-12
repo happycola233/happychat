@@ -31,6 +31,24 @@ const current = (): StreamedResponseSnapshot => ({
 })
 
 describe('reconcileFinalResponse', () => {
+  it('失败终态只补齐可用内容，不用空输出抹掉思考、引用和已显示的正文', () => {
+    const partial = current()
+    const output = [{ type: 'message', content: [{ type: 'refusal', refusal: 'declined' }] }]
+    expect(reconcileFinalResponse(partial, { output }, { failed: true })).toEqual(partial)
+    const text = partial.text + '更多内容'
+    expect(
+      reconcileFinalResponse(
+        partial,
+        { output: [{ type: 'message', content: [{ type: 'output_text', text }] }] },
+        { failed: true },
+      ),
+    ).toMatchObject({
+      text,
+      processSteps: partial.processSteps,
+      annotations: partial.annotations,
+    })
+  })
+
   it('完成时用最终正文、引用、思考和 usage 覆盖流式累计值', () => {
     const response: UpstreamResponse = {
       id: 'resp-final',

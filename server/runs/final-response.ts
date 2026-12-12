@@ -19,6 +19,8 @@ export interface StreamedResponseSnapshot {
 }
 
 export interface FinalResponseReconcileOptions {
+  /** 拒绝或失败终态可能只剩拒绝说明，不能覆盖已经展示的部分回答。 */
+  failed?: boolean
   /**
    * 流中已经出现的 output item。官方终态应完整包含它们；部分兼容网关会把终态
    * 错误压扁成单条 message，此时不能让残缺拓扑覆盖已验证的流式过程轨。
@@ -60,11 +62,18 @@ export function reconcileFinalResponse(
     response.output.length > 0 &&
     hasCompleteOutputTopology(response, options.observedOutputItemIds ?? [])
 
+  const useFinalText = outputIsFinal && (!options.failed || parsed.text.startsWith(current.text))
+  const useFinalSteps = outputIsFinal && (!options.failed || !current.processSteps.length)
+  const useFinalCitations =
+    useFinalText &&
+    (!options.failed ||
+      !current.annotations.length ||
+      parsed.annotations.length > current.annotations.length)
   return {
-    text: outputIsFinal ? parsed.text : current.text,
-    content: outputIsFinal ? parsed.content : current.content,
-    processSteps: outputIsFinal ? parsed.processSteps : current.processSteps,
-    annotations: outputIsFinal ? parsed.annotations : current.annotations,
+    text: useFinalText ? parsed.text : current.text,
+    content: useFinalText ? parsed.content : current.content,
+    processSteps: useFinalSteps ? parsed.processSteps : current.processSteps,
+    annotations: useFinalCitations ? parsed.annotations : current.annotations,
     usage: response.usage ? parsed.usage : current.usage,
     upstreamResponseId: parsed.responseId ?? current.upstreamResponseId,
   }

@@ -36,6 +36,30 @@ afterEach(() => {
 })
 
 describe('reduceEvent', () => {
+  it('正文和工具图片不触发独立生图界面，拦截保留图片，换线后清空', () => {
+    const first = reduceEvent(
+      initialLive(null, true),
+      event('image.generation.completed', {
+        attachmentId: 'tool',
+        placement: { kind: 'code', codeIndex: 0 },
+      }),
+    )
+    expect(first.answerStarted).toBe(false)
+    const answer = reduceEvent(
+      first,
+      event('image.generation.completed', {
+        attachmentId: 'answer',
+        placement: { kind: 'inline', textOffset: 0 },
+      }),
+    )
+    expect(answer.answerStarted).toBe(true)
+    expect(answer.imageGenerations).toEqual([])
+    const failed = reduceEvent(answer, event('run.error', { code: 'safety', message: '已停止' }))
+    expect(failed.errorCode).toBe('safety')
+    expect(failed.positionedImages?.map((image) => image.attachmentId)).toEqual(['tool', 'answer'])
+    expect(reduceEvent(failed, event('run.output_reset')).positionedImages).toBeUndefined()
+  })
+
   it('replays retry timing using observed timestamps and replaces the earlier attempt', () => {
     vi.useFakeTimers()
     vi.setSystemTime(100_000)
@@ -837,7 +861,7 @@ describe('search call tracking', () => {
     expect(searchCalls(canceled)).toEqual([{ id: 'ws_1', status: 'completed', action: doneAction }])
   })
 
-  it('仅在 run.error 明确作废部分输出时清空流式内容', () => {
+  it('普通失败和模型拒绝都保留已有正文、思考、引用、搜索与图片', () => {
     const streamed = reduceEvents(initialLive(), [
       event('response.reasoning_summary_text.delta', {
         delta: '部分思考',
@@ -855,7 +879,7 @@ describe('search call tracking', () => {
         },
       }),
       event('image.generation.partial', {
-        attachmentId: 'att_partial_to_discard',
+        attachmentId: 'att_partial_retained',
         partialIndex: 0,
       }),
       event('response.output_item.done', {
@@ -882,24 +906,18 @@ describe('search call tracking', () => {
       event('run.error', {
         state: 'failed',
         message: '模型拒绝了此请求',
-        discardPartialOutput: true,
+        code: 'refusal',
       }),
     )
     expect(refusal).toMatchObject({
-      text: '',
-      processSteps: [],
-      annotations: [],
-      imageGenerations: [],
-      imagePreviewIndex: null,
-      imagePreviewUpdatedAt: null,
-      imageStartedAt: null,
+      text: '部分正文',
       status: 'failed',
       error: '模型拒绝了此请求',
+      imagePreviewAttachmentId: 'att_partial_retained',
     })
-    expect(refusal.imageStatus).toBeUndefined()
-    expect(refusal.imageAttachmentId).toBeUndefined()
-    expect(refusal.imagePreviewAttachmentId).toBeUndefined()
-    expect(refusal.imageRevisedPrompt).toBeUndefined()
+    expect(refusal.processSteps).toEqual(regularFailure.processSteps)
+    expect(refusal.annotations).toEqual(streamed.annotations)
+    expect(refusal.imageGenerations).toEqual(streamed.imageGenerations)
   })
 
   it('tracks code execution items from start to completion and settles them on run.done', () => {
