@@ -70,6 +70,8 @@ _浅色 / 深色 / 跟随系统 · 七种可选重点色 · 全界面简体中�
 - **模型使用提示**：管理员可按模型配置标题、正文与三种提示风格，选择确认后不再提示或每次选用时提示，并控制是否允许关闭；编辑时可即时预览，用户选用模型后在输入框上方看到。确认按当前浏览器与账号记忆，文案更新后重新展示。
 - **思考模型完整支持**（GPT-6.3 Astra、Claude Opus 5.5、Gemini 4 等）：按型号选择推理强度，实时展示上游返回的思考内容，包括 Venice 线路上的 DeepSeek 和 GLM；发送后左侧的点阵图标先收拢呼吸等待上游，响应开始后原地转为随机放电，模型吐字越快越活跃，换小标题时荡开一圈涟漪，开始回答时收拢消失；思考中状态行直接显示最新的推理小标题（新标题自下滑入），右侧以浅色秒表计时，完成后显示「已思考 1m 05s」；没有小标题的纯文本思考（如 Claude、DeepSeek）折叠时露出末尾几行的滚动预览，点击即可展开全文；响应前的连接与排队等待不计入思考耗时；Responses API 的 `commentary` 进展、Anthropic / Gemini 在调用工具前写下的说明、推理、检索与代码执行会按真实顺序汇入同一条过程轨，终答只保留最终回答并在开始时自动折叠过程轨；管理员可按模型自由增删、排序思考等级并自定义上游值与中文描述，不受前端枚举限制
 - **GPT 模型预设**：同步、挑选、导入配置或手动添加模型时，按型号预填图片和文件输入、思考档位与默认值。GPT-6 系列默认选中 `medium`，Astra 和 6.1 / 6.2 Sol 支持 `low` 到 `max` 五档，6.1 Terra、6 Sol、6 Luna 和 GPT-5.6 还可选择关闭思考。Responses 默认请求思考摘要，联网搜索按需开启。重复同步不会覆盖已有配置。可在「模型 → 请求预览」核对实际发送的参数。
+- **Claude 5 系列预设**支持 `low` 到 `max` 五档。Opus 5.5 和 Haiku 5.5 默认 `medium`，Sonnet 5.5、Fable 5.2 和 Mythos 5.2 默认 `high`。Haiku 5.5 可关闭思考，Sonnet 5.5 的「关闭」只停止前置思考，工具调用之间仍可显示进度。Opus 5.5、Fable 和 Mythos 始终开启思考。
+- **Gemini 模型预设**按型号配置思考、文件和工具。Gemini 4 Neon / Hydrogen 默认 `high`，最高 `xhigh`。Carbon / Argon 默认 `medium`，最高 `high`。Nano Banana 3 可用 Google 搜索，3.1 Flash-Lite Image 不预置工具。两者均可在对话中返回图文。
 - **思考时长**：进展说明不会提前结束计时；没有最终文字的图片回复会计时到回复结束，包含期间的检索与生图等待。上游把事件攒到末尾集中返回、或观测不足一秒时显示「已思考若干秒」，即使没有思考摘要也保留这一行；网关首包前的排队等待不会被误判为缓冲。聊天与分享页保持一致。
 - **提供商私有上下文回传**（可选）：Responses 的 `encrypted_content`，Anthropic 的 thinking 签名、`redacted_thinking`、搜索密文与引用索引，以及 Gemini 的完整模型 steps（思考签名、工具调用与结果），都只在服务端按来源严格门控并原样重放——绝不进入浏览器事件、消息 DTO 或分享快照
 - **联网搜索 / X 搜索**：一键开关；回答里的引用显示为带网站图标与名称的来源胶囊，同一处多个来源合并为「+N」，悬停或点按展开来源卡片（标题、网址，多来源可翻页），操作栏的「来源」列出本条回答引用的网页与检索读到的其他网页；网站名称与图标由服务器抓取对方首页后缓存，只连接公网地址；支持 Responses web search、Anthropic 原生 `web_search_20260318` / `web_fetch_20260318`（动态过滤、程序化工具调用、容器内 `pause_turn` 续跑和搜索错误状态）与 Gemini 的 Google 搜索 / URL Context（尽量还原引用的来源网站，Google 返回的搜索建议会显示在回答下方，可点按继续搜索）；X 搜索（xAI `x_search`）检索 X（原 Twitter）站内的帖子、讨论串与用户。检索过程与模型思考、进展说明按真实交错顺序展示在同一条过程轨里
@@ -213,7 +215,10 @@ npm run dev                 # 同时启动后端(8787)与前端(5173)
 
 1. **注册管理员** —— 首次访问时注册页会提示「首位用户将成为管理员」，无需邀请码。
 2. **接入上游** —— 进入「管理后台 → 提供商」，先选择 OpenAI 兼容、Anthropic Messages 或 Gemini Interactions 原生协议，再填写 Base URL + API Key 并点「测试连接」「同步模型」。OpenAI 兼容地址通常带 `/v1`；Anthropic 可直接填官方根地址 `https://api.anthropic.com`，也兼容已带 `/v1` 的网关地址；Gemini 可直接填官方根地址 `https://generativelanguage.googleapis.com`，也兼容已带 `/v1beta` 的网关地址（网关不提供模型目录时可在「模型」页手动添加，如 `gemini-4-hydrogen`）。
-3. **配置模型** —— 在「模型」页按需调整能力、默认参数、思考等级（值与中文描述均可自定义）；Responses / Anthropic / Gemini 思考模型还可开启「回传提供商私有上下文」。同步或手动选择 Anthropic Provider 时，默认参数栏会将必填的 `max_output_tokens` 设为模型支持的最大值（优先读取上游目录，Opus / Sonnet 5.5 为 `128000`），发送时映射为 `max_tokens`，思考与正文共用这份预算；高级 JSON 明示缓存、thinking 与 `web_search_20260318` / `web_fetch_20260318`（开启引用）/ `code_execution_20260521` 三个工具，支持在代码中调用工具的型号默认使用 `allowed_callers: ["code_execution_20260521"]`，Haiku 4.5 单独执行代码、直接调用搜索和抓取（已有模型的高级 JSON 不会被改写），管理员删掉的模板不会被请求层暗中补回。同步 Gemini 模型时会跳过专用语音合成型号。选择 Gemini Provider 时按型号预置思考档位（如 Gemini 4 Hydrogen 为 low / medium / high / xhigh，默认 high），高级 JSON 默认开启思考摘要并配备 `google_search`、`url_context`、`code_execution` 三种工具。Anthropic / Gemini 模型的「代码执行」能力与「默认开启代码执行」决定用户是否看到代码执行开关及其初始状态：搜索与网页工具随联网开关启停，沙箱工具随代码执行开关启停；Anthropic 关闭代码执行时，搜索与抓取的 `allowed_callers` 明确使用 `["direct"]`。
+3. **配置模型** —— 在「模型」页调整能力、默认参数、思考等级和中文说明。Responses、Anthropic 和 Gemini 思考模型还可开启「回传提供商私有上下文」。手动新建时可先填模型 ID 或先选供应商。切换型号会更新自动填入的预设，保留手动编辑过的高级 JSON。
+   - **Anthropic** 优先采用目录报告的输出上限。Claude 5.5 和 Fable 5.2 默认填入 `128000`，思考与正文共用这份预算。发送时会把 `max_output_tokens` 映射为 `max_tokens`。高级 JSON 可配置缓存、思考、搜索、网页抓取和代码执行。支持在代码中调用工具的模型默认通过沙箱检索，Haiku 4.5 可独立运行代码，搜索与抓取由模型直接调用。
+   - **Gemini** 同步时会跳过专用语音合成和 Live 型号。Gemini 4 文本模型默认开启思考摘要，预置 `google_search`、`url_context` 和 `code_execution`，输出上限沿用上游默认值。
+   - 两种原生协议均可单独配置联网与代码执行。联网默认关闭，支持代码执行的型号默认开启沙箱。删除高级 JSON 中的工具模板后，打开开关也不会自动补回。
 4. **邀请朋友** —— 默认情况下，后续用户需使用「邀请码」页生成的有效邀请码注册；如需开放注册，可在「系统设置」关闭“注册需要邀请码”。
 
 也可分别运行：`npm run dev:server` / `npm run dev:web`。

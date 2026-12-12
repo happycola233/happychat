@@ -1,6 +1,9 @@
-import type { ModelKind, ModelParams, ProviderProtocol } from '@shared/types/domain'
-import { createAnthropicDefaultHardParams } from '@shared/util/anthropic'
-import { createGeminiDefaultHardParams } from '@shared/util/gemini'
+import type {
+  ModelHardParams,
+  ModelKind,
+  ModelParams,
+  ProviderProtocol,
+} from '@shared/types/domain'
 
 function parseHardParams(text: string): Record<string, unknown> | null {
   const trimmed = text.trim()
@@ -51,7 +54,7 @@ const OPENAI_ONLY_KEYS = ['reasoning', 'include', 'prompt_cache_key', 'max_outpu
 const ANTHROPIC_ONLY_KEYS = ['cache_control', 'thinking', 'output_config']
 
 /** 跨到 Anthropic 时只迁移已知协议字段；自定义字段与工具保持可见、原样保留。 */
-export function migrateHardParamsToAnthropic(text: string, modelId: string): string {
+export function migrateHardParamsToAnthropic(text: string, preset: ModelHardParams): string {
   const current = parseHardParams(text)
   if (!current) return text
   const migrated = { ...current }
@@ -60,7 +63,6 @@ export function migrateHardParamsToAnthropic(text: string, modelId: string): str
     ? migrated.tools.filter((tool) => !isToolWithType(tool, OPENAI_TOOL_TYPES))
     : []
   delete migrated.tools
-  const preset = createAnthropicDefaultHardParams(modelId)
   const presetTools = retainedTools.some(isAnthropicWebSearchTool)
     ? []
     : ((preset.tools as unknown[]) ?? [])
@@ -90,8 +92,8 @@ export function migrateHardParamsFromAnthropic(text: string, nextKind: ModelKind
   return Object.keys(migrated).length ? JSON.stringify(migrated, null, 2) : ''
 }
 
-/** 跨到 Gemini 时移除其他协议的已知字段与服务端工具，补齐默认的三种 Gemini 工具。 */
-export function migrateHardParamsToGemini(text: string): string {
+/** 跨到 Gemini 时移除其他协议的已知字段与服务端工具，补齐当前型号的默认工具。 */
+export function migrateHardParamsToGemini(text: string, preset: ModelHardParams): string {
   const current = parseHardParams(text)
   if (!current) return text
   const migrated = { ...current }
@@ -104,15 +106,11 @@ export function migrateHardParamsToGemini(text: string): string {
       )
     : []
   delete migrated.tools
-  const preset = createGeminiDefaultHardParams()
   const presetTools = ((preset.tools as unknown[]) ?? []).filter(
     (tool) => !retainedTools.some((retained) => toolTypeOf(retained) === toolTypeOf(tool)),
   )
-  return JSON.stringify(
-    { ...preset, ...migrated, tools: [...presetTools, ...retainedTools] },
-    null,
-    2,
-  )
+  const tools = [...presetTools, ...retainedTools]
+  return JSON.stringify({ ...preset, ...migrated, ...(tools.length ? { tools } : {}) }, null, 2)
 }
 
 export function migrateHardParamsFromGemini(text: string): string {

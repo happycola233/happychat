@@ -103,43 +103,97 @@ function queryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
 }
 
-describe('ModelsPage model actions', () => {
-  it('手动新建时跟随 GPT 型号切换档位，保留编辑过的高级 JSON', () => {
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    const client = queryClient()
-    client.setDefaultOptions({ queries: { staleTime: Infinity } })
-    client.setQueryData(['admin', 'providers'], [providerFixture()])
-    client.setQueryData(['admin', 'model-groups'], [])
-    const container = document.createElement('div')
-    const root = createRoot(container)
-    onTestFinished(() => {
-      act(() => root.unmount())
-      client.clear()
-      vi.unstubAllGlobals()
-    })
-    act(() =>
-      root.render(
-        <QueryClientProvider client={client}>
-          <ModelEditor model={null} onClose={() => undefined} />
-        </QueryClientProvider>,
-      ),
+function newModelEditor(protocol: ProviderDTO['protocol']) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const client = queryClient()
+  client.setDefaultOptions({ queries: { staleTime: Infinity } })
+  client.setQueryData(['admin', 'providers'], [providerFixture({ protocol })])
+  client.setQueryData(['admin', 'model-groups'], [])
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  onTestFinished(() => {
+    act(() => root.unmount())
+    client.clear()
+    vi.unstubAllGlobals()
+  })
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ModelEditor model={null} onClose={() => undefined} />
+      </QueryClientProvider>,
+    ),
+  )
+  const modelId = container.querySelector<HTMLInputElement>('input[placeholder="gpt-6.3-astra"]')!
+  const json = container.querySelector<HTMLTextAreaElement>('textarea[placeholder*="summary"]')!
+  const efforts = () =>
+    Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[aria-label="上游值"]'),
+      (input) => input.value,
     )
-    const modelId = container.querySelector<HTMLInputElement>('input[placeholder="gpt-6.3-astra"]')!
-    const json = container.querySelector<HTMLTextAreaElement>('textarea[placeholder*="summary"]')!
-    const efforts = () =>
-      Array.from(
-        container.querySelectorAll<HTMLInputElement>('input[aria-label="上游值"]'),
-        (input) => input.value,
+  const fill = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+    act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(
+        input,
+        value,
       )
-    const fill = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-      act(() => {
-        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(
-          input,
-          value,
-        )
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-    }
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const selectProvider = () => {
+    const picker = container.querySelector<HTMLButtonElement>('button[id$="-provider"]')!
+    act(() => picker.click())
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (item) => item.textContent?.includes('供应商一'),
+    )
+    act(() => option!.click())
+  }
+  return { container, modelId, json, efforts, fill, selectProvider }
+}
+
+describe('ModelsPage model actions', () => {
+  it('选好 Anthropic 线路后立即按型号更新强度、输出预算和工具，保留自定义参数', () => {
+    const { container, modelId, json, efforts, fill, selectProvider } = newModelEditor('anthropic')
+    selectProvider()
+    expect(modelId.placeholder).toBe('claude-sonnet-5-5')
+    expect(efforts()[0]).toBe('between_tools')
+    fill(modelId, 'anthropic/claude-opus-5-5')
+    expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(JSON.parse(json.value).thinking.type).toBe('adaptive')
+    fill(modelId, 'claude-haiku-4-5')
+    expect(efforts()).toEqual(['none', 'enabled'])
+    const limit = container.querySelector<HTMLInputElement>('input[placeholder="64000"]')!
+    expect(limit.value).toBe('64000')
+    expect(JSON.parse(json.value).tools[0].allowed_callers).toEqual(['direct'])
+    fill(limit, '16384')
+    fill(json, '{"custom":true}')
+    fill(modelId, 'claude-haiku-5-5')
+    expect(efforts()).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(limit.value).toBe('16384')
+    expect(json.value).toBe('{"custom":true}')
+  })
+
+  it('先填 Gemini 型号再选线路时，档位和工具随型号切换且保留主动清空的模板', () => {
+    const { container, modelId, json, efforts, fill, selectProvider } = newModelEditor('gemini')
+    fill(modelId, 'google/gemini-3.1-flash-lite-image')
+    selectProvider()
+    expect(efforts()).toEqual(['minimal', 'high'])
+    expect(JSON.parse(json.value)).not.toHaveProperty('tools')
+    expect(container.textContent).not.toContain('默认开启代码执行')
+    fill(modelId, 'gemini-nano-banana-3')
+    expect(efforts()).toEqual(['minimal', 'medium', 'high'])
+    expect(JSON.parse(json.value).tools).toEqual([{ type: 'google_search' }])
+    fill(modelId, 'google/gemini-4-neon')
+    expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(container.textContent).toContain('默认开启代码执行')
+    expect(JSON.parse(json.value).tools).toHaveLength(3)
+    fill(json, '')
+    fill(modelId, 'gemini-4-carbon')
+    expect(efforts()).toEqual(['low', 'medium', 'high'])
+    expect(json.value).toBe('')
+  })
+
+  it('手动新建时跟随 GPT 型号切换档位，保留编辑过的高级 JSON', () => {
+    const { modelId, json, efforts, fill } = newModelEditor('openai')
 
     fill(modelId, 'gpt-6.3-astra')
     expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])

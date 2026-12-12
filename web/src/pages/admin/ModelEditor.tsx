@@ -6,17 +6,11 @@ import {
   ANTHROPIC_CODE_EXECUTION_TOOL_TYPE,
   ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
   anthropicDefaultMaxOutputTokens,
-  anthropicDefaultReasoningEffort,
-  anthropicDefaultHardParamsText,
   hasAnthropicThinkingBudgetConflict,
   anthropicModelProfile,
-  anthropicReasoningEffortOptions,
 } from '@shared/util/anthropic'
-import {
-  geminiDefaultReasoningEffort,
-  geminiModelProfile,
-  geminiReasoningEffortOptions,
-} from '@shared/util/gemini'
+import { geminiModelProfile } from '@shared/util/gemini'
+import { nativeModelDefaults } from '@shared/util/nativeModelDefaults'
 import { gptModelProfile, openAITextModelDefaults } from '@shared/util/openai'
 import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
 import type { AdminModelDTO } from '@shared/types/api'
@@ -96,7 +90,7 @@ export type ModelEditorSection =
 const MODEL_INPUT_EXAMPLES: Record<ModelKind, { modelId: string; displayName: string }> = {
   responses: { modelId: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra' },
   chat: { modelId: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' },
-  anthropic: { modelId: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' },
+  anthropic: { modelId: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
   gemini: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
   image: { modelId: 'gpt-image-2.6-flare', displayName: 'GPT Image 2.6 Flare' },
 }
@@ -320,15 +314,8 @@ function ModelEditorForm({
       onClose()
   }
   const promptRef = useRef<HTMLTextAreaElement>(null)
-  // 只自动迁移仍与系统预设完全一致的 JSON；管理员一旦编辑，就视为自主管理请求体。
-  const managedAnthropicHardParamsPresetRef = useRef<string | null>(
-    model?.kind === 'anthropic' &&
-      initialHardParamsText.trim() === anthropicDefaultHardParamsText(model.modelId).trim()
-      ? initialHardParamsText
-      : null,
-  )
   const autoFilledAnthropicMaxOutputTokensRef = useRef(false)
-  /** 原生协议的思考档位随型号而变；记录上次套用预设的型号，避免失焦时重复覆盖。 */
+  // 编辑已有模型时，失焦前保留原 ID，以便区分自动模板和自定义内容。
   const lastAppliedNativeModelIdRef = useRef(
     model?.kind === 'anthropic' || model?.kind === 'gemini' ? model.modelId.trim() : '',
   )
@@ -401,66 +388,46 @@ function ModelEditorForm({
     }
   }
 
-  const applyAnthropicPreset = (targetModelId: string, migrateExisting: boolean) => {
-    const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.anthropic.modelId
-    lastAppliedNativeModelIdRef.current = presetModelId
-    const profile = anthropicModelProfile(presetModelId)
-    applyEfforts(anthropicReasoningEffortOptions(profile), anthropicDefaultReasoningEffort(profile))
-    setCaps((current) => ({
-      ...current,
-      vision: true,
-      file_input: true,
-      web_search: true,
-      x_search: false,
-      code_execution: true,
-      reasoning: profile.preferredThinkingType !== null,
-    }))
-    setReplayProviderContext(true)
-    const defaultParamsMigration = migrateDefaultParamsToAnthropic(
-      autoFilledAnthropicMaxOutputTokensRef.current
-        ? { ...params, max_output_tokens: undefined }
-        : params,
-      anthropicDefaultMaxOutputTokens(presetModelId),
-    )
-    if (defaultParamsMigration.autoFilledMaxOutputTokens) {
-      autoFilledAnthropicMaxOutputTokensRef.current = true
+  const applyNativePreset = (
+    nextKind: 'anthropic' | 'gemini',
+    targetId: string,
+    switchingProtocol: boolean,
+  ) => {
+    const nextId = targetId.trim() || MODEL_INPUT_EXAMPLES[nextKind].modelId
+    const previousId = lastAppliedNativeModelIdRef.current
+    if (!switchingProtocol && previousId === nextId) return
+    lastAppliedNativeModelIdRef.current = nextId
+    const preset = nativeModelDefaults(nextId, nextKind)
+    applyEfforts(preset.allowedEfforts, preset.defaultEffort)
+    setCaps((current) => ({ ...preset.capabilities, artifacts: current.artifacts }))
+    setReplayProviderContext(preset.replayProviderContext)
+    if (preset.kind === 'anthropic') {
+      const migration = migrateDefaultParamsToAnthropic(
+        autoFilledAnthropicMaxOutputTokensRef.current
+          ? { ...params, max_output_tokens: undefined }
+          : params,
+        preset.defaultParams.max_output_tokens,
+      )
+      autoFilledAnthropicMaxOutputTokensRef.current = migration.autoFilledMaxOutputTokens
+      setParams(migration.params)
     }
-    setParams(defaultParamsMigration.params)
-    const preset = anthropicDefaultHardParamsText(presetModelId)
-    const presetWasManaged = managedAnthropicHardParamsPresetRef.current !== null
-    setHardParamsText((current) => {
-      const next = migrateExisting
-        ? migrateHardParamsToAnthropic(current, presetModelId)
-        : presetWasManaged
-          ? preset
-          : current
-      managedAnthropicHardParamsPresetRef.current = next.trim() === preset.trim() ? preset : null
-      return next
-    })
-  }
-
-  /** Gemini 的思考档位按型号预置；工具与思考摘要模板与型号无关，只在切换协议时迁移。 */
-  const applyGeminiPreset = (targetModelId: string, migrateExisting: boolean) => {
-    const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.gemini.modelId
-    lastAppliedNativeModelIdRef.current = presetModelId
-    const profile = geminiModelProfile(presetModelId)
-    applyEfforts(geminiReasoningEffortOptions(profile), geminiDefaultReasoningEffort(profile))
-    setCaps((current) => ({
-      ...current,
-      vision: true,
-      file_input: true,
-      web_search: true,
-      x_search: false,
-      code_execution: true,
-      reasoning: true,
-    }))
-    setReplayProviderContext(true)
-    if (migrateExisting) setHardParamsText(migrateHardParamsToGemini)
+    if (switchingProtocol) {
+      setHardParamsText((current) =>
+        nextKind === 'anthropic'
+          ? migrateHardParamsToAnthropic(current, preset.hardParams)
+          : migrateHardParamsToGemini(current, preset.hardParams),
+      )
+    } else if (!hardParamsEditedRef.current) {
+      // 只有上一型号的出厂模板随 ID 一起更新，保留管理员修改或主动清空的 JSON。
+      const previous = nativeModelDefaults(previousId, nextKind)
+      if (hardParamsText.trim() === JSON.stringify(previous.hardParams, null, 2)) {
+        setHardParamsText(JSON.stringify(preset.hardParams, null, 2))
+      }
+    }
   }
 
   const changeKind = (nextKind: ModelKind) => {
     if (kind === 'anthropic' && nextKind !== 'anthropic') {
-      managedAnthropicHardParamsPresetRef.current = null
       const removeAutoFilledMaxOutputTokens = autoFilledAnthropicMaxOutputTokensRef.current
       autoFilledAnthropicMaxOutputTokensRef.current = false
       setParams((current) =>
@@ -479,8 +446,8 @@ function ModelEditorForm({
       setDefaultXSearch(false)
     }
     setKind(nextKind)
-    if (nextKind === 'anthropic') applyAnthropicPreset(modelId.trim(), true)
-    else if (nextKind === 'gemini') applyGeminiPreset(modelId.trim(), true)
+    if (nextKind === 'anthropic' || nextKind === 'gemini')
+      applyNativePreset(nextKind, modelId, true)
     else changeGptPreset(modelId, nextKind)
   }
 
@@ -793,15 +760,17 @@ function ModelEditorForm({
                   className={fieldClass}
                   value={modelId}
                   onChange={(e) => {
-                    setModelId(e.target.value)
-                    changeGptPreset(e.target.value, kind)
+                    const nextId = e.target.value
+                    setModelId(nextId)
+                    if (kind === 'anthropic' || kind === 'gemini') {
+                      // 新建时立即套用，焦点还在 ID 上用快捷键保存也能拿到正确预设。
+                      if (isCreate) applyNativePreset(kind, nextId, false)
+                    } else changeGptPreset(nextId, kind)
                   }}
                   onBlur={() => {
-                    if (kind !== 'anthropic' && kind !== 'gemini') return
-                    const targetModelId = modelId.trim() || MODEL_INPUT_EXAMPLES[kind].modelId
-                    if (targetModelId === lastAppliedNativeModelIdRef.current) return
-                    if (kind === 'anthropic') applyAnthropicPreset(targetModelId, false)
-                    else applyGeminiPreset(targetModelId, false)
+                    if (!isCreate && (kind === 'anthropic' || kind === 'gemini')) {
+                      applyNativePreset(kind, modelId, false)
+                    }
                   }}
                   placeholder={modelInputExample?.modelId ?? MODEL_INPUT_EXAMPLES.responses.modelId}
                 />
@@ -1230,7 +1199,6 @@ function ModelEditorForm({
                 value={hardParamsText}
                 onChange={(e) => {
                   hardParamsEditedRef.current = true
-                  managedAnthropicHardParamsPresetRef.current = null
                   setHardParamsText(e.target.value)
                 }}
                 placeholder={

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { createAnthropicDefaultHardParams } from '@shared/util/anthropic'
+import { createGeminiDefaultHardParams } from '@shared/util/gemini'
 import {
   migrateDefaultParamsFromAnthropic,
   migrateDefaultParamsToAnthropic,
@@ -36,7 +38,7 @@ describe('modelProtocolMigration', () => {
           tools: [existingSearchTool, customTool, { type: 'x_search' }],
           custom_gateway_field: true,
         }),
-        'claude-sonnet-5',
+        createAnthropicDefaultHardParams('claude-sonnet-5'),
       ),
     ) as Record<string, unknown>
 
@@ -57,7 +59,10 @@ describe('modelProtocolMigration', () => {
       gateway_option: true,
     }
     const migrated = JSON.parse(
-      migrateHardParamsToAnthropic(JSON.stringify({ thinking }), 'vendor-claude-alias'),
+      migrateHardParamsToAnthropic(
+        JSON.stringify({ thinking }),
+        createAnthropicDefaultHardParams('vendor-claude-alias'),
+      ),
     ) as Record<string, unknown>
 
     expect(migrated.thinking).toEqual(thinking)
@@ -126,6 +131,7 @@ describe('modelProtocolMigration', () => {
             custom,
           ],
         }),
+        createGeminiDefaultHardParams(),
       ),
     )
     expect(migrated).toEqual({

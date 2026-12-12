@@ -13,6 +13,7 @@ import {
   resolveGeminiCitations,
 } from './gemini'
 import type { RequestModelConfig } from './params'
+import { inferModelDefaults } from './model-defaults'
 
 function model(overrides: Partial<RequestModelConfig> = {}): RequestModelConfig {
   return {
@@ -47,7 +48,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('模型目录保留文本模型，排除支持 generateContent 的 TTS、仅音频与嵌入模型', async () => {
+it('模型目录保留文本和图文模型，排除 TTS、Live、仅音频与嵌入模型', async () => {
   const model = { supportedGenerationMethods: ['generateContent'] }
   vi.stubGlobal(
     'fetch',
@@ -55,6 +56,13 @@ it('模型目录保留文本模型，排除支持 generateContent 的 TTS、仅�
       Response.json({
         models: [
           { ...model, name: 'models/gemini-4-hydrogen' },
+          {
+            ...model,
+            name: 'models/gemini-nano-banana-3',
+            supportedOutputModalities: ['IMAGE', 'TEXT'],
+          },
+          { name: 'models/gemini-4-live' },
+          { name: 'models/google/gemini-4-live-translate' },
           { ...model, name: 'models/gemini-3.8-flash-tts' },
           { ...model, name: 'models/gemini-2.5-flash-preview-tts-latest' },
           { ...model, name: 'models/custom', supportedOutputModalities: ['AUDIO'] },
@@ -64,7 +72,10 @@ it('模型目录保留文本模型，排除支持 generateContent 的 TTS、仅�
     ),
   )
   const client = new ProviderClient('https://example.test', 'test', 'gemini')
-  expect(await client.listModels()).toEqual([{ id: 'gemini-4-hydrogen' }])
+  expect(await client.listModels()).toEqual([
+    { id: 'gemini-4-hydrogen' },
+    { id: 'gemini-nano-banana-3' },
+  ])
 })
 
 it('搜索建议保留样式与 Google 直达链接，移除主动内容和非搜索跳转', () => {
@@ -82,6 +93,33 @@ it('搜索建议保留样式与 Google 直达链接，移除主动内容和非�
 })
 
 describe('buildGeminiBody', () => {
+  it('图文型号按支持情况预置搜索和文档输入，不下发代码执行或网址读取', () => {
+    function request(modelId: string) {
+      const defaults = inferModelDefaults(modelId, 'gemini')
+      expect(defaults.defaultCodeExecution).toBe(false)
+      expect(defaults.capabilities.code_execution).toBe(false)
+      const body = buildGeminiBody({
+        model: model({ modelId, ...defaults }),
+        input: [],
+        instructions: null,
+        userParams: { web_search: true, code_execution: true },
+        stream: true,
+      })
+      return { body, capabilities: defaults.capabilities }
+    }
+    const banana = request('google/gemini-nano-banana-3')
+    expect(banana.capabilities).toMatchObject({ web_search: true, file_input: false })
+    expect(banana.body).toMatchObject({
+      model: 'google/gemini-nano-banana-3',
+      generation_config: { thinking_level: 'medium' },
+      tools: [{ type: 'google_search' }],
+    })
+    const lite = request('gemini-3.1-flash-lite-image')
+    expect(lite.capabilities).toMatchObject({ web_search: false, file_input: true })
+    expect(lite.body.generation_config).toMatchObject({ thinking_level: 'minimal' })
+    expect(lite.body).not.toHaveProperty('tools')
+  })
+
   it('映射思考档位与默认参数，联网开关只启停 google_search / url_context', () => {
     const enabled = buildGeminiBody({
       model: model({ defaultParams: { max_output_tokens: 4096 } }),

@@ -9,6 +9,7 @@ import {
   type AnthropicMessage,
 } from './anthropic'
 import type { BuildBodyOptions } from './params'
+import { inferModelDefaults } from './model-defaults'
 
 type ModelRow = BuildBodyOptions['model']
 
@@ -193,6 +194,43 @@ describe('buildAnthropicMessages', () => {
 })
 
 describe('buildAnthropicBody', () => {
+  it('网关别名沿用 Models API 声明的关闭模式和可用强度，向上游保留原始 ID', () => {
+    const modelId = 'gateway/custom-claude'
+    const defaults = inferModelDefaults(modelId, 'anthropic', {
+      thinking: { types: { adaptive: { supported: true }, between_tools: { supported: true } } },
+      effort: { medium: { supported: true } },
+    })
+    expect(defaults.allowedEfforts.map((item) => item.value)).toEqual(['between_tools', 'medium'])
+    const body = buildAnthropicBody({
+      model: model({ modelId, ...defaults }),
+      messages: [],
+      instructions: null,
+      userParams: { reasoning_effort: 'between_tools' },
+      stream: true,
+    })
+    expect(body).toMatchObject({
+      model: modelId,
+      thinking: { type: 'between_tools' },
+      output_config: { effort: 'medium' },
+    })
+  })
+
+  it('从目录识别出的自适应思考模型明确发送 disabled，不带 effort', () => {
+    const modelId = 'gateway/other-claude'
+    const defaults = inferModelDefaults(modelId, 'anthropic', {
+      thinking: { types: { adaptive: { supported: true }, disabled: { supported: true } } },
+    })
+    const body = buildAnthropicBody({
+      model: model({ modelId, ...defaults }),
+      messages: [],
+      instructions: null,
+      userParams: { reasoning_effort: 'none' },
+      stream: false,
+    })
+    expect(body.thinking).toEqual({ type: 'disabled' })
+    expect(body).not.toHaveProperty('output_config')
+  })
+
   it.each(['low', 'medium', 'high', 'xhigh', 'max', 'none'])(
     'Opus 5.5 的 %s 选择不会发送 disabled',
     (effort) => {

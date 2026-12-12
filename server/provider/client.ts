@@ -1,5 +1,6 @@
 import type { ProviderProtocol } from '@shared/types/domain'
 import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
+import { modelIdLeaf } from '@shared/util/modelId'
 import { joinAnthropicUrl, joinBaseUrl, joinGeminiUrl } from '@shared/util/url'
 import type { providers } from '../db/schema'
 import { type ChatStreamEvent, parseChatStream } from './chat'
@@ -121,8 +122,9 @@ export class ProviderClient {
       for (const model of page.models ?? []) {
         const id = model.name?.replace(/^models\//, '')
         if (!id) continue
-        // TTS 也提供 generateContent。官方目录未返回模态时按专用型号名识别。
-        if (/(?:^|-)tts(?:-|$)/i.test(id)) continue
+        // TTS 也提供 generateContent，部分网关还会省略 Live 专用型号的方法和模态。
+        const leaf = modelIdLeaf(id)
+        if (/(?:^|-)tts(?:-|$)/.test(leaf) || /^gemini-.*-live(?:-|$)/.test(leaf)) continue
         if (
           Array.isArray(model.supportedOutputModalities) &&
           !model.supportedOutputModalities.some(

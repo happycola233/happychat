@@ -16,6 +16,8 @@ describe('Anthropic model presets', () => {
     ['claude-sonnet-4-6', 128000],
     ['claude-opus-4-5', 64000],
     ['claude-haiku-4-5-20251001', 64000],
+    ['gateway/anthropic/claude-haiku-4.5-20251001', 64000],
+    ['us.anthropic.claude-opus-4-1-20250805-v1:0', 32000],
     ['claude-sonnet-4-20250514', 64000],
     ['claude-opus-4-1-20250805', 32000],
     ['claude-opus-4-20250514', 32000],

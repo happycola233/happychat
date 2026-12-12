@@ -1,5 +1,6 @@
 import { defaultReasoningEffortDescription } from '../constants'
 import type { ModelCapabilities, ModelHardParams } from '../types/domain'
+import { modelIdLeaf } from './modelId'
 
 interface GptModelProfile {
   efforts: readonly string[]
@@ -47,11 +48,7 @@ const GPT_PROFILES = new Map<string, GptModelProfile>([
 
 /** 仅为匹配预设去掉网关路径和日期快照，保留其他后缀，避免未知变体继承 max。 */
 export function openAIModelBaseId(modelId: string): string {
-  return modelId
-    .slice(modelId.lastIndexOf('/') + 1)
-    .trim()
-    .toLowerCase()
-    .replace(/-\d{4}-\d{2}-\d{2}$/, '')
+  return modelIdLeaf(modelId).replace(/-\d{4}-\d{2}-\d{2}$/, '')
 }
 
 export function gptModelProfile(modelId: string): GptModelProfile | undefined {

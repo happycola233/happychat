@@ -5,19 +5,28 @@ import type {
   ReasoningEffort,
   ReasoningEffortOption,
 } from '../types/domain'
+import { matchesModel, modelIdLeaf } from './modelId'
 
 export interface AnthropicCapabilitySupport {
   supported?: boolean
 }
 
 export interface AnthropicCatalogCapabilities {
+  /** 顶层字段表示代码能否调用其他工具。沙箱本身的支持情况由 server_tools 报告。 */
   code_execution?: AnthropicCapabilitySupport
+  server_tools?: {
+    supported?: boolean
+    code_execution?: AnthropicCapabilitySupport
+    web_search?: AnthropicCapabilitySupport
+  }
   image_input?: AnthropicCapabilitySupport
   pdf_input?: AnthropicCapabilitySupport
   thinking?: {
     supported?: boolean
     types?: {
       adaptive?: AnthropicCapabilitySupport
+      between_tools?: AnthropicCapabilitySupport
+      disabled?: AnthropicCapabilitySupport
       enabled?: AnthropicCapabilitySupport
     }
   }
@@ -45,9 +54,11 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const STANDARD_EFFORTS = ['low', 'medium', 'high', 'max']
 const FULL_EFFORTS = [...ALL_EFFORTS]
 
-function matchesModel(modelId: string, baseId: string): boolean {
-  const id = modelId.toLowerCase()
-  return id === baseId || id.startsWith(`${baseId}-`)
+/** Bedrock 的地区前缀、网关的小数版本号与官方短 ID 共用一套能力表。 */
+function anthropicBaseId(modelId: string): string {
+  return modelIdLeaf(modelId)
+    .replace(/^(?:[a-z]+\.)?anthropic\./, '')
+    .replace(/^(claude-[a-z]+-\d+)\.(\d+)(?=-|$)/, '$1-$2')
 }
 
 function knownAnthropicProfile(modelId: string): AnthropicModelProfile | null {
@@ -137,7 +148,7 @@ export function anthropicModelProfile(
   modelId: string,
   capabilities?: AnthropicCatalogCapabilities | null,
 ): AnthropicModelProfile {
-  const known = knownAnthropicProfile(modelId) ?? {
+  const known = knownAnthropicProfile(anthropicBaseId(modelId)) ?? {
     preferredThinkingType: null,
     effortValues: [],
     thinkingDefaultsOn: false,
@@ -167,7 +178,13 @@ export function anthropicModelProfile(
     )
   }
 
-  return { ...known, preferredThinkingType, effortValues }
+  const thinkingTypes = thinkingCapabilities?.types
+  const supportsBetweenTools =
+    thinkingTypes?.between_tools?.supported ?? known.supportsBetweenTools ?? false
+  // 只给一个「关闭」档。部分网关只报告 between_tools，不能因此给未知型号再加一个 none。
+  const canDisableThinking =
+    thinkingTypes?.disabled?.supported ?? (!supportsBetweenTools && known.canDisableThinking)
+  return { ...known, preferredThinkingType, effortValues, canDisableThinking, supportsBetweenTools }
 }
 
 export function anthropicReasoningEffortOptions(
@@ -175,7 +192,7 @@ export function anthropicReasoningEffortOptions(
 ): ReasoningEffortOption[] {
   if (!profile.preferredThinkingType) return []
   const options = profile.canDisableThinking ? [DEFAULT_REASONING_EFFORT_OPTIONS[0]!] : []
-  if (profile.supportsBetweenTools) {
+  if (!profile.canDisableThinking && profile.supportsBetweenTools) {
     // Sonnet 5.5 拒绝 disabled；between_tools 是其最低思考模式，对用户即「关闭」档。
     options.push({ value: 'between_tools', description: '关闭' })
   }
@@ -211,12 +228,21 @@ export const ANTHROPIC_CODE_EXECUTION_TOOL_TYPE = 'code_execution_20260521'
 
 /** Haiku 4.5 接受新版沙箱工具，但不能在代码中调用其他工具。 */
 export function supportsProgrammaticCalls(modelId: string): boolean {
-  return !matchesModel(modelId, 'claude-haiku-4-5')
+  return !matchesModel(anthropicBaseId(modelId), 'claude-haiku-4-5')
+}
+
+/** Models API 的 server_tools 只覆盖联网搜索和沙箱，缺少子字段时保留原有预设。 */
+export function anthropicToolSupport(capabilities?: AnthropicCatalogCapabilities | null) {
+  const tools = capabilities?.server_tools
+  return {
+    webSearch: tools?.supported !== false && tools?.web_search?.supported !== false,
+    codeExecution: tools?.supported !== false && tools?.code_execution?.supported !== false,
+  }
 }
 
 /** 优先使用目录报告的完整上限；缺字段的网关按型号取普通 Messages 上限，不启用 Batch beta。 */
 export function anthropicDefaultMaxOutputTokens(
-  modelId: string,
+  rawModelId: string,
   reportedMaxTokens?: number,
 ): number {
   if (
@@ -226,6 +252,7 @@ export function anthropicDefaultMaxOutputTokens(
   ) {
     return reportedMaxTokens
   }
+  const modelId = anthropicBaseId(rawModelId)
   if (
     matchesModel(modelId, 'claude-opus-4-1') ||
     matchesModel(modelId, 'claude-opus-4-0') ||
@@ -272,7 +299,7 @@ export function hasAnthropicThinkingBudgetConflict(maxTokens: unknown, thinking:
  * 必填的 `max_tokens` 由默认参数栏中的 `max_output_tokens` 显式映射，不在这里重复配置。
  */
 export function createAnthropicDefaultHardParams(
-  modelId = 'claude-sonnet-5',
+  modelId = 'claude-sonnet-5-5',
   capabilities?: AnthropicCatalogCapabilities | null,
   reportedMaxTokens?: number,
 ): ModelHardParams {
@@ -292,27 +319,29 @@ export function createAnthropicDefaultHardParams(
       display: 'summarized',
     }
   }
+  const { codeExecution, webSearch } = anthropicToolSupport(capabilities)
   const webCaller =
-    supportsProgrammaticCalls(modelId) && capabilities?.code_execution?.supported !== false
+    codeExecution && (capabilities?.code_execution?.supported ?? supportsProgrammaticCalls(modelId))
       ? ANTHROPIC_CODE_EXECUTION_TOOL_TYPE
       : 'direct'
-  hardParams.tools = [
-    {
-      type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
-      name: 'web_search',
-      allowed_callers: [webCaller],
-    },
-    {
-      type: ANTHROPIC_WEB_FETCH_TOOL_TYPE,
-      name: 'web_fetch',
-      allowed_callers: [webCaller],
-      citations: { enabled: true },
-    },
-    { type: ANTHROPIC_CODE_EXECUTION_TOOL_TYPE, name: 'code_execution' },
-  ]
+  const tools: ModelHardParams[] = []
+  if (webSearch)
+    tools.push(
+      {
+        type: ANTHROPIC_WEB_SEARCH_TOOL_TYPE,
+        name: 'web_search',
+        allowed_callers: [webCaller],
+      },
+      {
+        type: ANTHROPIC_WEB_FETCH_TOOL_TYPE,
+        name: 'web_fetch',
+        allowed_callers: [webCaller],
+        citations: { enabled: true },
+      },
+    )
+  if (codeExecution) {
+    tools.push({ type: ANTHROPIC_CODE_EXECUTION_TOOL_TYPE, name: 'code_execution' })
+  }
+  if (tools.length) hardParams.tools = tools
   return hardParams
-}
-
-export function anthropicDefaultHardParamsText(modelId: string): string {
-  return JSON.stringify(createAnthropicDefaultHardParams(modelId), null, 2)
 }

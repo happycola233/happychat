@@ -172,17 +172,78 @@ describe('inferModelDefaults', () => {
     expect(defaults.hardParams).not.toHaveProperty('tools.0.max_uses')
   })
 
-  it('目录明确不支持代码执行时，关闭沙箱并直接调用联网工具', () => {
-    const defaults = inferModelDefaults('gateway-model', 'anthropic', {
+  it('目录区分运行代码和在代码内调用工具，Haiku 4.5 可以独立运行代码', () => {
+    const defaults = inferModelDefaults('anthropic/claude-haiku-4-5', 'anthropic', {
+      server_tools: { supported: true, code_execution: { supported: true } },
       code_execution: { supported: false },
     })
-    expect(defaults.capabilities.code_execution).toBe(false)
-    expect(defaults.defaultCodeExecution).toBe(false)
+    expect(defaults.capabilities.code_execution).toBe(true)
+    expect(defaults.defaultCodeExecution).toBe(true)
     expect(defaults.hardParams.tools).toMatchObject([
       { name: 'web_search', allowed_callers: ['direct'] },
       { name: 'web_fetch', allowed_callers: ['direct'] },
       { name: 'code_execution' },
     ])
+  })
+
+  it('server_tools 逐项控制搜索和沙箱，缺少子字段时沿用预设', () => {
+    const search = inferModelDefaults('claude-opus-5-5', 'anthropic', {
+      server_tools: { code_execution: { supported: false } },
+    })
+    expect(search.capabilities).toMatchObject({ web_search: true, code_execution: false })
+    expect(search.defaultCodeExecution).toBe(false)
+    expect(search.hardParams.tools).toEqual([
+      expect.objectContaining({ name: 'web_search', allowed_callers: ['direct'] }),
+      expect.objectContaining({ name: 'web_fetch', allowed_callers: ['direct'] }),
+    ])
+    const sandbox = inferModelDefaults('claude-opus-5-5', 'anthropic', {
+      server_tools: { web_search: { supported: false } },
+    })
+    expect(sandbox.capabilities).toMatchObject({ web_search: false, code_execution: true })
+    expect(sandbox.hardParams.tools).toMatchObject([{ name: 'code_execution' }])
+    const neither = inferModelDefaults('claude-opus-5-5', 'anthropic', {
+      server_tools: { supported: false, code_execution: { supported: true } },
+    })
+    expect(neither.capabilities).toMatchObject({ web_search: false, code_execution: false })
+    expect(neither.hardParams).not.toHaveProperty('tools')
+  })
+
+  it.each([
+    ['claude-fable-5-2', 'high', null],
+    ['global.anthropic.claude-fable-5-2', 'high', null],
+    ['claude-mythos-5-2', 'high', null],
+    ['anthropic/claude-opus-5.5', 'medium', null],
+    ['anthropic.claude-opus-5-5', 'medium', null],
+    ['us.anthropic.claude-sonnet-5-5', 'high', 'between_tools'],
+    ['anthropic/claude-haiku-5-5', 'medium', 'none'],
+  ] as const)('按 %s 的自适应思考规格选择默认值与关闭档', (modelId, defaultEffort, off) => {
+    const defaults = inferModelDefaults(modelId, 'anthropic')
+    expect(defaults.defaultEffort).toBe(defaultEffort)
+    expect(defaults.defaultParams.max_output_tokens).toBe(128_000)
+    expect(defaults.hardParams.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(defaults.allowedEfforts.map((option) => option.value)).toEqual([
+      ...(off ? [off] : []),
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+  })
+
+  it('目录的 disabled 和 between_tools 各自生效，只显示一个关闭档', () => {
+    const options = (disabled: boolean, betweenTools: boolean) =>
+      inferModelDefaults('claude-sonnet-5-5', 'anthropic', {
+        thinking: {
+          types: {
+            disabled: { supported: disabled },
+            between_tools: { supported: betweenTools },
+          },
+        },
+      }).allowedEfforts.map((option) => option.value)
+    expect(options(false, false)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(options(false, true)[0]).toBe('between_tools')
+    expect(options(true, true)).toEqual(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
   })
 
   it('按 Claude 代际生成可用的 thinking 模式和 effort 档位', () => {
@@ -375,7 +436,31 @@ describe('inferModelDefaults', () => {
     })
   })
 
-  it('为 Gemini Interactions 生成按型号的思考档位与三种默认工具', () => {
+  it.each([
+    ['google/gemini-4-hydrogen', 'high', 'low medium high xhigh'],
+    ['models/gemini-4-neon', 'high', 'low medium high xhigh'],
+    ['publishers/google/models/gemini-4-carbon', 'medium', 'low medium high'],
+    ['gemini-4-argon', 'medium', 'low medium high'],
+    ['gemini-3.8-flash', 'medium', 'low medium high'],
+    ['gemini-3.6-flash', 'medium', 'minimal low medium high'],
+    ['gemini-3.5-flash-lite', 'minimal', 'minimal low medium high'],
+    ['gemini-3.1-flash-lite', 'minimal', 'minimal low medium high'],
+    ['gemini-3.1-pro-preview', 'high', 'low medium high'],
+    ['gemini-3-flash-preview', 'high', 'minimal low medium high'],
+    ['gemini-3-pro-preview', 'high', 'low high'],
+    ['gemini-2.5-pro', 'medium', 'low medium high'],
+    ['google/gemini-2.5-flash', 'minimal', 'minimal low medium high'],
+    ['gemini-2.5-flash-lite', 'none', 'none low medium high'],
+    ['gemini-robotics-er-2-preview', 'high', 'minimal low medium high'],
+    ['gemini-nano-banana-3', 'medium', 'minimal medium high'],
+    ['gemini-3.1-flash-lite-image', 'minimal', 'minimal high'],
+  ])('为 %s 选择可用的 thinking_level 和默认值', (modelId, defaultEffort, levels) => {
+    const defaults = inferModelDefaults(modelId, 'gemini')
+    expect(defaults.allowedEfforts.map((option) => option.value)).toEqual(levels.split(' '))
+    expect(defaults.defaultEffort).toBe(defaultEffort)
+  })
+
+  it('为 Gemini 4 Hydrogen 开启思考摘要、私有上下文回传并预置三种工具', () => {
     const hydrogen = inferModelDefaults('gemini-4-hydrogen', 'gemini')
     expect(hydrogen).toMatchObject({
       kind: 'gemini',
@@ -395,20 +480,5 @@ describe('inferModelDefaults', () => {
         tools: [{ type: 'google_search' }, { type: 'url_context' }, { type: 'code_execution' }],
       },
     })
-    expect(hydrogen.allowedEfforts.map((option) => option.value)).toEqual([
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-    ])
-
-    const flashLite = inferModelDefaults('gemini-2.5-flash-lite', 'gemini')
-    expect(flashLite.defaultEffort).toBe('none')
-    expect(flashLite.allowedEfforts.map((option) => option.value)).toEqual([
-      'none',
-      'low',
-      'medium',
-      'high',
-    ])
   })
 })

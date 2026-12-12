@@ -4,7 +4,7 @@ import {
   hasAnthropicThinkingBudgetConflict,
   supportsProgrammaticCalls,
 } from '@shared/util/anthropic'
-import { effectiveReasoningEffort } from '@shared/util/reasoning'
+import { effectiveReasoningEffort, findReasoningEffortOption } from '@shared/util/reasoning'
 import { effectiveCodeExecutionEnabled } from '@shared/util/codeExecution'
 import { isSupportedFileInputMime } from '@shared/util/fileTypes'
 import { effectiveWebSearchEnabled } from '@shared/util/searchTools'
@@ -220,14 +220,21 @@ export function buildAnthropicBody(options: BuildAnthropicBodyOptions): Record<s
   const effort = effectiveReasoningEffort(model, userParams)
   let thinkingEnabled = false
   if (model.capabilities.reasoning) {
-    if (effort === 'between_tools' && profile.supportsBetweenTools) {
-      // 站内「关闭」档对应的思考模式，不是 output_config.effort 的上游枚举值。该模式不做推理，
-      // 但 effort 仍决定回答详略与工具调用次数；显式固定为其允许的最高档 high，只关思考不降完整度。
+    if (effort === 'between_tools') {
+      // 档位已经过 allowedEfforts 校验，网关别名也能使用目录声明的模式。关闭前置思考时，
+      // 在允许范围内保留最高的回答详略和工具调用强度，绝不把 between_tools 作为 effort 发送。
       body.thinking = { type: 'between_tools' }
-      body.output_config = { effort: 'high' }
+      const reducedEffort = ['high', 'medium', 'low'].find((value) =>
+        findReasoningEffortOption(model.allowedEfforts, value),
+      )
+      if (reducedEffort) body.output_config = { effort: reducedEffort }
       thinkingEnabled = true
     } else if (!effort || effort === 'none') {
-      if (profile.thinkingDefaultsOn && profile.canDisableThinking) {
+      const adaptiveOff =
+        effort === 'none' &&
+        isPlainObject(hardParams.thinking) &&
+        hardParams.thinking.type === 'adaptive'
+      if (profile.canDisableThinking && (profile.thinkingDefaultsOn || adaptiveOff)) {
         body.thinking = { type: 'disabled' }
       } else if (!profile.canDisableThinking && isPlainObject(hardParams.thinking)) {
         body.thinking = hardParams.thinking

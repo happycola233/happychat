@@ -8,20 +8,8 @@ import type {
   ReasoningEffort,
   ReasoningEffortOption,
 } from '@shared/types/domain'
-import {
-  createGeminiDefaultHardParams,
-  geminiDefaultReasoningEffort,
-  geminiModelProfile,
-  geminiReasoningEffortOptions,
-} from '@shared/util/gemini'
-import {
-  anthropicDefaultReasoningEffort,
-  anthropicDefaultMaxOutputTokens,
-  anthropicModelProfile,
-  anthropicReasoningEffortOptions,
-  createAnthropicDefaultHardParams,
-  type AnthropicCatalogCapabilities,
-} from '@shared/util/anthropic'
+import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
+import { nativeModelDefaults } from '@shared/util/nativeModelDefaults'
 
 export interface InferredModelDefaults {
   kind: ModelKind
@@ -43,66 +31,8 @@ export function inferModelDefaults(
   anthropicCapabilities?: AnthropicCatalogCapabilities | null,
   anthropicMaxTokens?: number,
 ): InferredModelDefaults {
-  if (protocol === 'anthropic') {
-    const profile = anthropicModelProfile(modelId, anthropicCapabilities)
-    const allowedEfforts = anthropicReasoningEffortOptions(profile)
-    const defaultEffort = anthropicDefaultReasoningEffort(profile)
-    const codeExecution = anthropicCapabilities?.code_execution?.supported ?? true
-    return {
-      kind: 'anthropic',
-      capabilities: {
-        vision: anthropicCapabilities?.image_input?.supported ?? true,
-        file_input: anthropicCapabilities?.pdf_input?.supported ?? true,
-        web_search: true,
-        x_search: false,
-        code_execution: codeExecution,
-        image_generation: false,
-        reasoning: profile.preferredThinkingType !== null,
-        artifacts: true,
-      },
-      allowedEfforts,
-      defaultEffort,
-      defaultParams: {
-        max_output_tokens: anthropicDefaultMaxOutputTokens(modelId, anthropicMaxTokens),
-      },
-      hardParams: createAnthropicDefaultHardParams(
-        modelId,
-        anthropicCapabilities,
-        anthropicMaxTokens,
-      ),
-      defaultWebSearch: false,
-      defaultXSearch: false,
-      defaultCodeExecution: codeExecution,
-      // thinking 签名、redacted_thinking 与搜索密文必须原样回传才能继续多轮上下文。
-      replayProviderContext: true,
-    }
-  }
-
-  if (protocol === 'gemini') {
-    const profile = geminiModelProfile(modelId)
-    return {
-      kind: 'gemini',
-      capabilities: {
-        vision: true,
-        file_input: true,
-        web_search: true,
-        x_search: false,
-        code_execution: true,
-        image_generation: false,
-        reasoning: true,
-        artifacts: true,
-      },
-      allowedEfforts: geminiReasoningEffortOptions(profile),
-      defaultEffort: geminiDefaultReasoningEffort(profile),
-      // 输出上限沿用上游默认（单段 64K），不在默认参数中暗设。
-      defaultParams: {},
-      hardParams: createGeminiDefaultHardParams(),
-      defaultWebSearch: false,
-      defaultXSearch: false,
-      defaultCodeExecution: true,
-      // 思考签名与工具调用 steps 必须原样回传，无状态多轮才能延续上下文。
-      replayProviderContext: true,
-    }
+  if (protocol === 'anthropic' || protocol === 'gemini') {
+    return nativeModelDefaults(modelId, protocol, anthropicCapabilities, anthropicMaxTokens)
   }
 
   if (openAIModelBaseId(modelId).includes('image')) {

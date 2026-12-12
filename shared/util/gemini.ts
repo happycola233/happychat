@@ -1,9 +1,16 @@
 import { DEFAULT_REASONING_EFFORT_OPTIONS } from '../constants'
 import type { ModelHardParams, ReasoningEffort, ReasoningEffortOption } from '../types/domain'
+import { matchesModel, modelIdLeaf } from './modelId'
+
+/** 由联网开关整体启停的服务端工具。 */
+export const GEMINI_WEB_TOOL_TYPES: readonly string[] = ['google_search', 'url_context']
+export const GEMINI_CODE_EXECUTION_TOOL_TYPE = 'code_execution'
+const DEFAULT_TOOLS = [...GEMINI_WEB_TOOL_TYPES, GEMINI_CODE_EXECUTION_TOOL_TYPE]
 
 /**
  * Gemini Interactions API 的型号档案：thinking_level 可选档位与默认档位。
- * 数据来自官方「Controlling thinking」表（2026-12 核对）；表中没有的型号按通用三档处理。
+ * https://aistudio.google.com/docs/thinking#controlling-thinking（2026-12-12 核对）。
+ * 专用型号按各自的模型页配置工具和文档输入。
  */
 export interface GeminiModelProfile {
   thinkingLevels: string[]
@@ -11,6 +18,8 @@ export interface GeminiModelProfile {
   defaultThinkingLevel: string | null
   /** 只有默认不思考的型号才能关闭思考；其余型号省略参数也会按默认档位思考。 */
   canDisableThinking: boolean
+  toolTypes: readonly string[]
+  supportsDocuments: boolean
 }
 
 const FULL_LEVELS = ['low', 'medium', 'high', 'xhigh']
@@ -18,7 +27,12 @@ const STANDARD_LEVELS = ['low', 'medium', 'high']
 const LEVELS_WITH_MINIMAL = ['minimal', 'low', 'medium', 'high']
 
 /** 前缀更长的型号排在前面，避免 gemini-3-flash 抢先匹配 gemini-3-flash-lite 之类的变体。 */
-const KNOWN_PROFILES: [baseId: string, levels: string[], defaultLevel: string | null][] = [
+const KNOWN_PROFILES: [
+  baseId: string,
+  levels: string[],
+  defaultLevel: string | null,
+  overrides?: Partial<Pick<GeminiModelProfile, 'toolTypes' | 'supportsDocuments'>>,
+][] = [
   ['gemini-4-neon', FULL_LEVELS, 'high'],
   ['gemini-4-hydrogen', FULL_LEVELS, 'high'],
   ['gemini-4-carbon', STANDARD_LEVELS, 'medium'],
@@ -26,36 +40,44 @@ const KNOWN_PROFILES: [baseId: string, levels: string[], defaultLevel: string | 
   ['gemini-3.8-flash', STANDARD_LEVELS, 'medium'],
   ['gemini-3.6-flash', LEVELS_WITH_MINIMAL, 'medium'],
   ['gemini-3.5-flash-lite', LEVELS_WITH_MINIMAL, 'minimal'],
+  ['gemini-3.1-flash-lite-image', ['minimal', 'high'], 'minimal', { toolTypes: [] }],
   ['gemini-3.1-flash-lite', LEVELS_WITH_MINIMAL, 'minimal'],
   ['gemini-3.1-pro', STANDARD_LEVELS, 'high'],
   ['gemini-3-flash', LEVELS_WITH_MINIMAL, 'high'],
   ['gemini-3-pro', ['low', 'high'], 'high'],
   ['gemini-2.5-flash-lite', STANDARD_LEVELS, null],
+  [
+    'gemini-nano-banana-3',
+    ['minimal', 'medium', 'high'],
+    'medium',
+    {
+      toolTypes: ['google_search'],
+      supportsDocuments: false,
+    },
+  ],
+  ['gemini-robotics-er-2-preview', LEVELS_WITH_MINIMAL, 'high', { supportsDocuments: false }],
 ]
 
-function normalizedModelId(modelId: string): string {
-  return modelId
-    .trim()
-    .toLowerCase()
-    .replace(/^models\//, '')
-}
-
-function matchesModel(modelId: string, baseId: string): boolean {
-  return modelId === baseId || modelId.startsWith(`${baseId}-`)
-}
+// 2026-12-01 起 Google 自动转发这两个旧端点。仅精确匹配，避免覆盖仍独立提供的 Flash-Lite。
+const ROUTED_MODELS = new Map([
+  ['gemini-2.5-pro', 'gemini-3.8-flash'],
+  ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+])
 
 export function geminiModelProfile(modelId: string): GeminiModelProfile {
-  const id = normalizedModelId(modelId)
-  const known = KNOWN_PROFILES.find(([baseId]) => matchesModel(id, baseId))
-  if (!known) {
-    return {
-      thinkingLevels: STANDARD_LEVELS,
-      defaultThinkingLevel: 'high',
-      canDisableThinking: false,
-    }
+  const leaf = modelIdLeaf(modelId)
+  const id = ROUTED_MODELS.get(leaf) ?? leaf
+  const [, thinkingLevels, defaultThinkingLevel, overrides] = KNOWN_PROFILES.find(([baseId]) =>
+    matchesModel(id, baseId),
+  ) ?? [id, STANDARD_LEVELS, 'high']
+  return {
+    thinkingLevels,
+    defaultThinkingLevel,
+    canDisableThinking: defaultThinkingLevel === null,
+    toolTypes: DEFAULT_TOOLS,
+    supportsDocuments: true,
+    ...overrides,
   }
-  const [, thinkingLevels, defaultThinkingLevel] = known
-  return { thinkingLevels, defaultThinkingLevel, canDisableThinking: defaultThinkingLevel === null }
 }
 
 export function geminiReasoningEffortOptions(profile: GeminiModelProfile): ReasoningEffortOption[] {
@@ -73,27 +95,12 @@ export function geminiDefaultReasoningEffort(profile: GeminiModelProfile): Reaso
   return profile.defaultThinkingLevel ?? 'none'
 }
 
-/** 由联网开关整体启停的服务端工具。 */
-export const GEMINI_WEB_TOOL_TYPES: readonly string[] = ['google_search', 'url_context']
-
-/** 由代码执行开关启停的服务端工具；其余工具按高级 JSON 原样下发。 */
-export const GEMINI_CODE_EXECUTION_TOOL_TYPE = 'code_execution'
-
-/**
- * Gemini Interactions 的可见高级 JSON 模板。思考摘要默认开启，三种服务端工具默认全部配备：
- * google_search 与 url_context 随联网开关下发，code_execution 随代码执行开关下发。
- */
-export function createGeminiDefaultHardParams(): ModelHardParams {
+/** 可见模板只列出该型号支持的工具。联网和代码执行开关决定最终下发哪些工具。 */
+export function createGeminiDefaultHardParams(
+  toolTypes: readonly string[] = DEFAULT_TOOLS,
+): ModelHardParams {
   return {
     generation_config: { thinking_summaries: 'auto' },
-    tools: [
-      { type: 'google_search' },
-      { type: 'url_context' },
-      { type: GEMINI_CODE_EXECUTION_TOOL_TYPE },
-    ],
+    ...(toolTypes.length ? { tools: toolTypes.map((type) => ({ type })) } : {}),
   }
-}
-
-export function geminiDefaultHardParamsText(): string {
-  return JSON.stringify(createGeminiDefaultHardParams(), null, 2)
 }
