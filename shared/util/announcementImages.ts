@@ -1,8 +1,3 @@
-import { unified } from 'unified'
-import remarkParse from 'remark-parse'
-import remarkGfm from 'remark-gfm'
-import remarkRehype from 'remark-rehype'
-import rehypeRaw from 'rehype-raw'
 import type { Element, Root } from 'hast'
 import {
   ANNOUNCEMENT_IMAGE_DEFAULT_WIDTH,
@@ -11,21 +6,16 @@ import {
   parseAnnouncementImageCrop,
   type AnnouncementImageLayout,
 } from '../schemas/announcement-image'
+import { parseAnnouncementBody } from './announcementBody'
 
 export interface AnnouncementBodyImage extends AnnouncementImageLayout {
   start: number
   end: number
 }
 
-const imageParser = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkRehype, { allowDangerousHtml: true })
-  .use(rehypeRaw)
-
 /** 与正文相同的 Markdown/HTML 解析，避免把代码块、注释或链接文字误认为图片。 */
 export function announcementBodyImages(body: string): AnnouncementBodyImage[] {
-  const tree = imageParser.runSync(imageParser.parse(body)) as Root
+  const tree = parseAnnouncementBody(body)
   const images: AnnouncementBodyImage[] = []
   const visit = (node: Root | Element) => {
     if (node.type === 'element' && node.tagName === 'img') {

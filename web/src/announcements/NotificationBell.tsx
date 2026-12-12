@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, BellRing, CheckCheck, ChevronRight, Inbox, Pin, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import type { UserAnnouncementDTO } from '@shared/types/api'
+import { announcementPreview } from '@shared/util/announcementBody'
 import {
   useActiveAnnouncements,
   useMarkAllAnnouncementsRead,
@@ -14,17 +15,6 @@ import { Button } from '../components/ui/Button'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { LoadError } from '../components/ui/LoadError'
 
-/** 从 Markdown 正文提取一行纯文本预览（去掉常见标记符号）。 */
-function plainPreview(md: string): string {
-  return md
-    .replace(/```[\s\S]*?```/g, ' ') // 代码块
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // 图片
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接保留文字
-    .replace(/[#>*_`~-]/g, ' ') // 标记符号
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
 function AnnouncementRow({
   item,
   onOpen,
@@ -34,7 +24,7 @@ function AnnouncementRow({
 }) {
   const meta = LEVEL_META[item.level]
   const Icon = meta.icon
-  const preview = plainPreview(item.body)
+  const preview = useMemo(() => announcementPreview(item.body), [item.body])
   return (
     <button
       type="button"
