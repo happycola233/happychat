@@ -2,6 +2,7 @@ import type { MessageUsage, ProcessStep, UrlCitation } from '@shared/types/domai
 import { RUN_EVENT_TYPE } from '@shared/types/events'
 import {
   anthropicCitation,
+  appendAnthropicMessage,
   mapAnthropicUsage,
   withHistoryCacheBreakpoint,
   type AnthropicContentBlock,
@@ -113,7 +114,7 @@ async function runAnthropicAttempt(
   try {
     const client = providerClientFromRow(ctx.provider, upstreamResponseTiming)
     let requestBody = ctx.body
-    let messages = continuationMessages(requestBody)
+    const messages = [...continuationMessages(requestBody)]
     let finalStopReason: string | null
 
     for (let continuation = 0; ; continuation++) {
@@ -221,7 +222,7 @@ async function runAnthropicAttempt(
           type: 'pause_turn_limit',
         })
       }
-      messages = [...messages, { role: 'assistant', content: segmentContent }]
+      appendAnthropicMessage(messages, 'assistant', segmentContent)
       // 动态搜索在服务端容器内执行；同轮暂停后沿用容器，保留执行状态及未完成调用。
       requestBody = {
         ...requestBody,

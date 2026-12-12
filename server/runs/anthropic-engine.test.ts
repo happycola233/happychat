@@ -366,7 +366,7 @@ describe('runAnthropicEngine', () => {
     }
   })
 
-  it('续跑 pause_turn，累计 usage，并只在私有信封保存 opaque blocks', async () => {
+  it('pause_turn 续跑跳过空文本，累计 usage，并在私有信封保留原始 blocks', async () => {
     const fixture = await createFixture()
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -395,6 +395,8 @@ describe('runAnthropicEngine', () => {
             delta: { type: 'input_json_delta', partial_json: '{"query":"Claude 5"}' },
           },
           { type: 'content_block_stop', index: 0 },
+          { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_stop', index: 1 },
           {
             type: 'message_delta',
             delta: { stop_reason: 'pause_turn' },
@@ -527,6 +529,7 @@ describe('runAnthropicEngine', () => {
       protocol: 'anthropic_messages',
       content: [
         { type: 'server_tool_use', input: { query: 'Claude 5' } },
+        { type: 'text', text: '' },
         {
           type: 'web_search_tool_result',
           content: [{ encrypted_content: 'opaque-search-result' }],

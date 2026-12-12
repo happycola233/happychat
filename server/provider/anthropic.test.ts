@@ -42,6 +42,48 @@ function model(overrides: Partial<ModelRow> = {}): ModelRow {
 }
 
 describe('buildAnthropicMessages', () => {
+  it('取消生成后继续提问时，跳过没有正文的助手消息，保留前后两次提问', () => {
+    const messages = buildAnthropicMessages([
+      { role: 'user', content: [{ type: 'input_text', text: '第一问' }] },
+      { role: 'assistant', content: [{ type: 'output_text', text: '' }] },
+      { role: 'user', content: [{ type: 'input_text', text: '追问' }] },
+    ])
+
+    expect(messages).toEqual([
+      { role: 'user', content: [{ type: 'text', text: '第一问' }] },
+      { role: 'user', content: [{ type: 'text', text: '追问' }] },
+    ])
+  })
+
+  it('只去掉空白文本块，保留进展、正文缩进和原始思考与工具块', () => {
+    const thinking = { type: 'thinking', thinking: '', signature: 'opaque-signature' }
+    const tool = { type: 'server_tool_use', id: 'search', name: 'web_search', input: {} }
+    const messages = buildAnthropicMessages([
+      {
+        role: 'assistant',
+        processSteps: [{ kind: 'commentary', text: '正在查询' }],
+        content: [{ type: 'output_text', text: ' \n\t' }],
+      },
+      { role: 'user', content: [{ type: 'input_text', text: '继续' }] },
+      {
+        role: 'assistant',
+        content: [],
+        anthropicContent: [
+          thinking,
+          { type: 'text', text: '' },
+          tool,
+          { type: 'text', text: '  正文\n' },
+        ],
+      },
+    ])
+
+    expect(messages).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: '正在查询' }] },
+      { role: 'user', content: [{ type: 'text', text: '继续' }] },
+      { role: 'assistant', content: [thinking, tool, { type: 'text', text: '  正文\n' }] },
+    ])
+  })
+
   it('切换协议时把 commentary 拼在正文前且不发送 phase', () => {
     const messages = buildAnthropicMessages([
       {
@@ -108,6 +150,7 @@ describe('buildAnthropicMessages', () => {
           runtimeContext: '<runtime_context>now</runtime_context>',
           content: [
             { type: 'input_text', text: '请阅读' },
+            { type: 'input_text', text: '  ' },
             { type: 'input_image', attachment_id: 'image-1' },
             { type: 'input_file', attachment_id: 'pdf-1', filename: 'doc.pdf' },
             { type: 'input_file', attachment_id: 'text-1', filename: 'note.txt' },

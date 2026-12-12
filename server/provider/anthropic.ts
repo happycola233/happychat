@@ -61,6 +61,22 @@ function userAttachmentBlock(
   throw new Error(`Anthropic Messages 不支持文件类型：${attachment.filename}`)
 }
 
+/**
+ * 取消生成可能留下空正文。Anthropic 拒收空文本块，只在组装请求时跳过它们和随之变空的消息，
+ * 保留有效文本的原始空白、思考签名和工具块。
+ */
+export function appendAnthropicMessage(
+  messages: AnthropicMessage[],
+  role: AnthropicMessage['role'],
+  blocks: AnthropicContentBlock[],
+): void {
+  const content = blocks.filter(
+    (block) =>
+      block.type !== 'text' || (typeof block.text === 'string' && block.text.trim().length > 0),
+  )
+  if (content.length > 0) messages.push({ role, content })
+}
+
 /** 把本站分支路径转换为 Anthropic Messages 的 user/assistant content blocks。 */
 export function buildAnthropicMessages(
   messages: PathMessage[],
@@ -78,11 +94,10 @@ export function buildAnthropicMessages(
         message.content
           .filter((part) => part.type === 'output_text')
           .map((part) => ({ type: 'text', text: part.text }))
-      const content = [
+      appendAnthropicMessage(output, 'assistant', [
         ...(commentary ? [{ type: 'text', text: commentary }] : []),
         ...answerContent,
-      ]
-      if (content.length > 0) output.push({ role: 'assistant', content })
+      ])
 
       const generatedImages = message.content.filter(
         (part): part is Extract<PathMessage['content'][number], { type: 'image_result' }> =>
@@ -105,7 +120,7 @@ export function buildAnthropicMessages(
               ),
             )
         }
-        if (imageContext.length > 1) output.push({ role: 'user', content: imageContext })
+        if (imageContext.length > 1) appendAnthropicMessage(output, 'user', imageContext)
       }
       continue
     }
@@ -120,7 +135,7 @@ export function buildAnthropicMessages(
         if (attachment) content.push(userAttachmentBlock(part, attachment))
       }
     }
-    if (content.length > 0) output.push({ role: 'user', content })
+    appendAnthropicMessage(output, 'user', content)
   }
   return output
 }
