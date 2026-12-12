@@ -603,6 +603,32 @@ describe('model user access', () => {
     expect(result).toEqual({ ok: false, code: 'anthropic_thinking_budget_conflict' })
   })
 
+  it('同步与挑选模型使用相同的 GPT 预设，重复同步保留已保存的档位', async () => {
+    const { providerId } = await createFixture()
+    const provider = dbClient.db
+      .select()
+      .from(schema.providers)
+      .where(eq(schema.providers.id, providerId))
+      .get()!
+    const modelId = 'gpt-6.3-astra'
+    vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: modelId }] }))
+    const instances = () =>
+      dbClient.db.select().from(schema.models).where(eq(schema.models.modelId, modelId)).all()
+
+    expect(await providerServices.syncProviderModels(provider)).toMatchObject({ added: 1 })
+    const first = instances()[0]!
+    expect(first.defaultEffort).toBe('medium')
+    await modelServices.updateModel(first.id, { defaultEffort: 'max' })
+    expect(await providerServices.syncProviderModels(provider)).toMatchObject({ added: 0 })
+    expect(instances()[0]?.defaultEffort).toBe('max')
+
+    await providerServices.importProviderModels(provider, [modelId])
+    const copy = instances().find((item) => item.id !== first.id)!
+    expect(copy.defaultEffort).toBe('medium')
+    expect(copy.allowedEfforts).toEqual(first.allowedEfforts)
+    expect(copy.hardParams).toEqual(first.hardParams)
+  })
+
   it('does not import a catalog fetched from stale provider connection settings', async () => {
     const fixture = await createFixture()
     const [provider] = await dbClient.db

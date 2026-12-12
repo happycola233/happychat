@@ -17,6 +17,7 @@ import {
   geminiModelProfile,
   geminiReasoningEffortOptions,
 } from '@shared/util/gemini'
+import { gptModelProfile, openAITextModelDefaults } from '@shared/util/openai'
 import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
 import type { AdminModelDTO } from '@shared/types/api'
 import type {
@@ -25,6 +26,7 @@ import type {
   ModelKind,
   ModelParams,
   ModelPricing,
+  ReasoningEffortOption,
 } from '@shared/types/domain'
 import { modelKindSupportsCodeExecution } from '@shared/util/codeExecution'
 import { guessModelIconSlug } from '@shared/util/modelIconGuess'
@@ -92,7 +94,7 @@ export type ModelEditorSection =
   | 'preview'
 
 const MODEL_INPUT_EXAMPLES: Record<ModelKind, { modelId: string; displayName: string }> = {
-  responses: { modelId: 'gpt-5.6-sol', displayName: 'GPT-5.6 Sol' },
+  responses: { modelId: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra' },
   chat: { modelId: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' },
   anthropic: { modelId: 'claude-sonnet-5', displayName: 'Claude Sonnet 5' },
   gemini: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
@@ -120,7 +122,7 @@ const EDITABLE_CAP_KEYS: EditableCapability[] = [
   'reasoning',
 ]
 
-/** 手动新建模型的初始能力：上游能力需管理员确认，站内 Artifacts 默认开启（图片模型保存时自动关闭）。 */
+/** 未匹配型号预设时，上游能力由管理员确认，站内 Artifacts 默认开启。 */
 const NEW_MODEL_CAPS: ModelCapabilities = {
   vision: false,
   file_input: false,
@@ -281,6 +283,7 @@ function ModelEditorForm({
   )
   const initialHardParamsText = model?.hardParams ? JSON.stringify(model.hardParams, null, 2) : ''
   const [hardParamsText, setHardParamsText] = useState(initialHardParamsText)
+  const hardParamsEditedRef = useRef(false)
   const draftSnapshot = JSON.stringify({
     routeDrafts,
     modelId,
@@ -339,25 +342,70 @@ function ModelEditorForm({
     kind === 'anthropic'
       ? anthropicModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.anthropic.modelId)
       : null
-  /** 始终思考的原生型号不能关闭思考能力。 */
+  const activeGptProfile =
+    kind === 'responses' || kind === 'chat' ? gptModelProfile(modelId) : undefined
+  /** 始终思考的型号不能关闭思考能力。 */
   const reasoningLocked =
     kind === 'anthropic'
       ? !activeAnthropicProfile?.canDisableThinking
-      : kind === 'gemini' &&
-        !geminiModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.gemini.modelId)
-          .canDisableThinking
+      : kind === 'gemini'
+        ? !geminiModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.gemini.modelId)
+            .canDisableThinking
+        : activeGptProfile && !activeGptProfile.efforts.includes('none')
+
+  const applyEfforts = (options: ReasoningEffortOption[], defaultValue: string | null) => {
+    const drafts = options.map((option) => createReasoningEffortDraft(option))
+    setReasoningEffortDrafts(drafts)
+    setDefaultEffortDraftId(drafts.find((draft) => draft.value === defaultValue)?.draftId ?? null)
+  }
+
+  const resetManualEfforts = () => {
+    setReasoningEffortDrafts(createManualModelReasoningEffortDrafts())
+    setDefaultEffortDraftId(null)
+  }
+
+  // 新建时可能先填 ID 再选线路。随 ID 和类型同步更新，快捷键保存也能取得当前预设。
+  const changeGptPreset = (nextId: string, nextKind: ModelKind) => {
+    if (nextKind === 'anthropic' || nextKind === 'gemini') return
+    const nextProfile = nextKind === 'image' ? undefined : gptModelProfile(nextId)
+    if (!activeGptProfile && !nextProfile) return
+    if (activeGptProfile === nextProfile && kind === nextKind) return
+
+    // 编辑已保存模型时不重新套用预设。主动切出 Responses 时仅清除原封未动的摘要模板。
+    if (!isCreate) {
+      if (kind === 'responses' && nextKind !== kind && !hardParamsEditedRef.current) {
+        const { hardParams } = openAITextModelDefaults(modelId, 'responses')
+        if (hardParamsText === JSON.stringify(hardParams, null, 2)) setHardParamsText('')
+      }
+      return
+    }
+
+    const preset =
+      nextProfile && nextKind !== 'image' ? openAITextModelDefaults(nextId, nextKind) : null
+    if (activeGptProfile !== nextProfile) {
+      setCaps((current) => ({
+        ...(preset?.capabilities ?? NEW_MODEL_CAPS),
+        artifacts: current.artifacts,
+      }))
+      if (preset) applyEfforts(preset.allowedEfforts, preset.defaultEffort)
+      else resetManualEfforts()
+    } else if (nextKind === 'responses') {
+      setCaps((current) => ({ ...current, web_search: true }))
+    }
+    if (kind === 'anthropic' || kind === 'gemini') setReplayProviderContext(false)
+    // 只管理自动填入的摘要模板。管理员改过或主动清空的 JSON 保持原样。
+    if (!hardParamsEditedRef.current) {
+      setHardParamsText(
+        preset?.kind === 'responses' ? JSON.stringify(preset.hardParams, null, 2) : '',
+      )
+    }
+  }
 
   const applyAnthropicPreset = (targetModelId: string, migrateExisting: boolean) => {
     const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.anthropic.modelId
     lastAppliedNativeModelIdRef.current = presetModelId
     const profile = anthropicModelProfile(presetModelId)
-    const effortDrafts = anthropicReasoningEffortOptions(profile).map((option) =>
-      createReasoningEffortDraft(option),
-    )
-    setReasoningEffortDrafts(effortDrafts)
-    const defaultEffortValue = anthropicDefaultReasoningEffort(profile)
-    const defaultEffort = effortDrafts.find((draft) => draft.value === defaultEffortValue)
-    setDefaultEffortDraftId(defaultEffort?.draftId ?? null)
+    applyEfforts(anthropicReasoningEffortOptions(profile), anthropicDefaultReasoningEffort(profile))
     setCaps((current) => ({
       ...current,
       vision: true,
@@ -396,13 +444,7 @@ function ModelEditorForm({
     const presetModelId = targetModelId || MODEL_INPUT_EXAMPLES.gemini.modelId
     lastAppliedNativeModelIdRef.current = presetModelId
     const profile = geminiModelProfile(presetModelId)
-    const effortDrafts = geminiReasoningEffortOptions(profile).map((option) =>
-      createReasoningEffortDraft(option),
-    )
-    setReasoningEffortDrafts(effortDrafts)
-    const defaultEffortValue = geminiDefaultReasoningEffort(profile)
-    const defaultEffort = effortDrafts.find((draft) => draft.value === defaultEffortValue)
-    setDefaultEffortDraftId(defaultEffort?.draftId ?? null)
+    applyEfforts(geminiReasoningEffortOptions(profile), geminiDefaultReasoningEffort(profile))
     setCaps((current) => ({
       ...current,
       vision: true,
@@ -425,13 +467,11 @@ function ModelEditorForm({
         migrateDefaultParamsFromAnthropic(current, removeAutoFilledMaxOutputTokens),
       )
       setHardParamsText((current) => migrateHardParamsFromAnthropic(current, nextKind))
-      setReasoningEffortDrafts(createManualModelReasoningEffortDrafts())
-      setDefaultEffortDraftId(null)
+      resetManualEfforts()
     }
     if (kind === 'gemini' && nextKind !== 'gemini') {
       setHardParamsText(migrateHardParamsFromGemini)
-      setReasoningEffortDrafts(createManualModelReasoningEffortDrafts())
-      setDefaultEffortDraftId(null)
+      resetManualEfforts()
     }
     if (nextKind === 'chat') {
       setCaps((current) => ({ ...current, web_search: false, x_search: false }))
@@ -440,7 +480,8 @@ function ModelEditorForm({
     }
     setKind(nextKind)
     if (nextKind === 'anthropic') applyAnthropicPreset(modelId.trim(), true)
-    if (nextKind === 'gemini') applyGeminiPreset(modelId.trim(), true)
+    else if (nextKind === 'gemini') applyGeminiPreset(modelId.trim(), true)
+    else changeGptPreset(modelId, nextKind)
   }
 
   // 线路决定协议：首条线路换成另一种协议的供应商时，沿用原有的跨协议参数迁移。
@@ -751,7 +792,10 @@ function ModelEditorForm({
                 <input
                   className={fieldClass}
                   value={modelId}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onChange={(e) => {
+                    setModelId(e.target.value)
+                    changeGptPreset(e.target.value, kind)
+                  }}
                   onBlur={() => {
                     if (kind !== 'anthropic' && kind !== 'gemini') return
                     const targetModelId = modelId.trim() || MODEL_INPUT_EXAMPLES[kind].modelId
@@ -1185,6 +1229,7 @@ function ModelEditorForm({
                 className={`${fieldClass} min-h-[320px] resize-y font-mono text-xs leading-5 sm:min-h-[380px]`}
                 value={hardParamsText}
                 onChange={(e) => {
+                  hardParamsEditedRef.current = true
                   managedAnthropicHardParamsPresetRef.current = null
                   setHardParamsText(e.target.value)
                 }}

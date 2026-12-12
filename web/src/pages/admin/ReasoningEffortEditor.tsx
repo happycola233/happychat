@@ -192,7 +192,7 @@ export function ReasoningEffortEditor({
     <div>
       <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">思考等级</div>
       <p className="mt-0.5 text-xs leading-5 text-neutral-400 dark:text-neutral-500">
-        上游值原样写入 reasoning.effort，描述仅用于界面；拖动排序即聊天选择器顺序，「默认」为新会话初始档位。
+        拖动调整聊天菜单中的顺序，点击「设默认」选择新会话的初始档位。修改显示描述不会改变发给模型的值。
       </p>
 
       <div className="mt-2 overflow-hidden rounded-xl border border-neutral-200 dark:border-neutral-700">

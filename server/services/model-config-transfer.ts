@@ -17,6 +17,7 @@ import type {
   ConfigImportItemDTO,
   ConfigImportPreviewDTO,
 } from '@shared/types/api'
+import { openAITextModelDefaults } from '@shared/util/openai'
 import { db } from '../db/client'
 import {
   emptyImportPreview,
@@ -301,7 +302,18 @@ function importEntry(ctx: ImportContext, raw: unknown, index: number): ConfigImp
   if (!fields.modelId) item.errors.push('新建模型必须填写 modelId')
   if (!routes) item.errors.push('新建模型必须填写 routes')
   if (item.errors.length > 0) return item
-  const inferred = inferModelDefaults(fields.modelId!, protocol)
+  // Chat 用 reasoning_effort；不能让 Responses 的 reasoning.summary 跟随默认值进入请求。
+  const inferred =
+    protocol === 'openai' && fields.kind === 'chat'
+      ? openAITextModelDefaults(fields.modelId!, 'chat')
+      : inferModelDefaults(fields.modelId!, protocol)
+  // 导入自定义档位子集时，未指定的默认值不能指向被移除的档位。
+  if (
+    fields.allowedEfforts &&
+    !fields.allowedEfforts.some(({ value }) => value === inferred.defaultEffort)
+  ) {
+    inferred.defaultEffort = null
+  }
   const input = modelCreateSchema.safeParse({
     displayName: fields.modelId,
     ...inferred,

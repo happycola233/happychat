@@ -23,7 +23,7 @@ export function createReasoningEffortDraft(
   return { ...option, draftId: `reasoning-effort-${nextDraftId}` }
 }
 
-/** 手动新建模型的通用预设；max 仅在已确认支持的模型上由供应商推断路径添加。 */
+/** 手动新建且尚未匹配型号时的通用档位；仅已确认支持的型号预置 max。 */
 export function createManualModelReasoningEffortDrafts(): ReasoningEffortDraft[] {
   return DEFAULT_REASONING_EFFORT_OPTIONS.filter((option) => option.value !== 'max').map((option) =>
     createReasoningEffortDraft(option),

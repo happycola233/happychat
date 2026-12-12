@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { inferModelDefaults } from './model-defaults'
+import { buildResponseBody } from './params'
 
 describe('inferModelDefaults', () => {
   it('enables image input for GPT Image models', () => {
@@ -25,33 +26,82 @@ describe('inferModelDefaults', () => {
     },
   )
 
-  it.each(['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'])(
-    'gives %s all six documented reasoning efforts including max',
-    (modelId) => {
-      const defaults = inferModelDefaults(modelId)
-
-      expect(defaults.allowedEfforts.map((option) => option.value)).toEqual([
-        'none',
-        'low',
-        'medium',
-        'high',
-        'xhigh',
-        'max',
-      ])
-      expect(defaults.allowedEfforts.find((option) => option.value === 'xhigh')?.description).toBe(
-        '超高',
-      )
-      expect(defaults.defaultEffort).toBe('medium')
-    },
-  )
-
-  it('does not expose max as a default for earlier GPT-5 models', () => {
-    expect(
-      inferModelDefaults('gpt-5.5').allowedEfforts.map((option) => option.value),
-    ).not.toContain('max')
+  it.each([
+    'gpt-6.3-astra',
+    'gpt-6.2-astra',
+    'gpt-6.2-sol',
+    'gpt-6.1-sol',
+    'gpt-6-astra',
+    'openai/GPT-6.3-Astra',
+  ])('为 %s 预置始终开启的五档思考与 Responses 能力', (modelId) => {
+    const defaults = inferModelDefaults(modelId)
+    expect(defaults).toMatchObject({
+      kind: 'responses',
+      capabilities: {
+        vision: true,
+        file_input: true,
+        web_search: true,
+        x_search: false,
+        code_execution: false,
+        image_generation: false,
+        reasoning: true,
+        artifacts: true,
+      },
+      defaultEffort: 'medium',
+      defaultWebSearch: false,
+      replayProviderContext: false,
+      hardParams: { reasoning: { summary: 'auto' } },
+    })
+    expect(defaults.defaultParams).toEqual({})
+    expect(defaults.allowedEfforts.map(({ value }) => value)).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
   })
 
-  it.each(['gpt-5.6', 'gpt-5.6-preview', 'gpt-5.6-unknown'])(
+  it.each([
+    'gpt-6.1-terra',
+    'gpt-6-sol',
+    'gpt-6-luna',
+    'gpt-5.6',
+    'gpt-5.6-sol',
+    'gpt-5.6-terra',
+    'gpt-5.6-luna',
+  ])('为 %s 预置从关闭到 max 的六档思考', (modelId) => {
+    const defaults = inferModelDefaults(modelId)
+
+    expect(defaults.allowedEfforts.map((option) => option.value)).toEqual([
+      'none',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(defaults.allowedEfforts.find((option) => option.value === 'xhigh')?.description).toBe(
+      '超高',
+    )
+    expect(defaults.defaultEffort).toBe('medium')
+  })
+
+  it.each([
+    ['gpt-5.5', 'medium', ['none', 'low', 'medium', 'high', 'xhigh']],
+    ['gpt-5.5-pro-2026-04-23', 'high', ['medium', 'high', 'xhigh']],
+    ['gpt-5.4-pro', 'medium', ['medium', 'high', 'xhigh']],
+    ['openai/gpt-5.4-mini-2026-03-17', 'none', ['none', 'low', 'medium', 'high', 'xhigh']],
+    ['gpt-5.3-codex', 'medium', ['low', 'medium', 'high', 'xhigh']],
+    ['gpt-5.2-pro', 'medium', ['medium', 'high', 'xhigh']],
+    ['gpt-5.1', 'none', ['none', 'low', 'medium', 'high']],
+  ] as const)('%s 使用各自的默认档位与可选范围', (modelId, defaultEffort, efforts) => {
+    const defaults = inferModelDefaults(modelId)
+    expect(defaults.defaultEffort).toBe(defaultEffort)
+    expect(defaults.allowedEfforts.map(({ value }) => value)).toEqual(efforts)
+  })
+
+  it.each(['gpt-5.6-preview', 'gpt-5.6-unknown', 'gpt-6.3-astra-preview', 'gpt-6.9-sol'])(
     'does not assume undocumented model %s supports max',
     (modelId) => {
       expect(
@@ -59,6 +109,31 @@ describe('inferModelDefaults', () => {
       ).not.toContain('max')
     },
   )
+
+  it('不把 openai 前缀当作 o 系列，兼容上游仍按各自的协议推断', () => {
+    expect(inferModelDefaults('openai/gpt-4o').capabilities.reasoning).toBe(false)
+    expect(inferModelDefaults('openai/o3').capabilities.reasoning).toBe(true)
+    expect(inferModelDefaults('xai/grok-4').capabilities.x_search).toBe(true)
+    expect(inferModelDefaults('openai/gpt-image-2.6-flare').kind).toBe('image')
+  })
+
+  it.each([
+    ['openai/gpt-6.3-astra', 'none', 'medium'],
+    ['gpt-6.2-sol', 'max', 'max'],
+    ['gpt-6.1-terra', 'none', 'none'],
+  ])('%s 的请求只使用预设允许的档位，保留原始上游 ID', (modelId, requested, effort) => {
+    const body = buildResponseBody({
+      model: { modelId, ...inferModelDefaults(modelId) },
+      userParams: { reasoning_effort: requested },
+      input: [],
+      instructions: null,
+      stream: true,
+    })
+    expect(body.model).toBe(modelId)
+    expect(body.reasoning).toEqual({ effort, summary: 'auto' })
+    expect(body).not.toHaveProperty('max_output_tokens')
+    expect(body).not.toHaveProperty('tools')
+  })
 
   it('为 Anthropic 目录模型生成原生 Messages 配置和可见高级 JSON', () => {
     const defaults = inferModelDefaults('claude-sonnet-5', 'anthropic')

@@ -64,7 +64,7 @@ export const MODEL_CONFIG_AI_GUIDE = `你要生成一份 HappyChat 模型配置 
 1. 顶层：{"format":"${MODEL_CONFIG_FORMAT}","version":${MODEL_CONFIG_VERSION},"models":[...]}。providers、groups、exportedAt 只是参考信息，导入时忽略。
 2. 每个模型：
    - 带 "id"（来自导出文件）= 只更新你写出的字段，没写的字段保持不变；不带 "id" = 新建模型。
-   - 新建时必填 "modelId"（规范模型 ID，例如 gpt-5.5）与 "routes"；"displayName" 缺省等于 modelId；能力、默认参数、思考等级缺省按模型 ID 与供应商协议自动推断。
+   - 新建时必填 "modelId"（规范模型 ID，例如 gpt-6.3-astra）与 "routes"；"displayName" 缺省等于 modelId；能力、默认参数、思考等级缺省按模型 ID 与供应商协议自动推断。
    - "group"：分组名称，不存在会自动新建；null 表示不分组。
    - 不要写任何未列出的字段，未知字段会被拒绝。
 3. 线路 "routes"（出现即整体替换该模型的全部线路）：

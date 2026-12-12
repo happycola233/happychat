@@ -133,6 +133,44 @@ describe('模型配置导入导出', () => {
     ])
   })
 
+  it('新建 GPT 时按协议预置参数，并保留显式配置和后续编辑', async () => {
+    const routes = [{ provider: 'p-openai' }]
+    const applied = await transfer.importModelConfig(
+      doc([
+        { modelId: 'gpt-6.3-astra', routes },
+        { modelId: 'gpt-6.2-sol', kind: 'chat', routes },
+        { modelId: 'gpt-6-luna', defaultEffort: 'max', hardParams: null, routes },
+        { modelId: 'gpt-6.1-terra', allowedEfforts: ['none', 'high'], routes },
+      ]),
+      'apply',
+    )
+    expect(applied.applied).toBe(true)
+    const [astra, sol, luna, terra] = applied.items.map((item) => storedModel(item.id!)!)
+    expect(astra).toMatchObject({
+      kind: 'responses',
+      defaultEffort: 'medium',
+      hardParams: { reasoning: { summary: 'auto' } },
+      capabilities: { reasoning: true, web_search: true },
+    })
+    expect(sol).toMatchObject({
+      kind: 'chat',
+      defaultEffort: 'medium',
+      capabilities: { reasoning: true, web_search: false },
+    })
+    expect(sol!.hardParams).toEqual({})
+    expect(terra).toMatchObject({
+      defaultEffort: null,
+      allowedEfforts: [{ value: 'none' }, { value: 'high' }],
+    })
+    expect(luna).toMatchObject({ defaultEffort: 'max', hardParams: null })
+    await transfer.importModelConfig(doc([{ id: luna!.id, displayName: 'Luna' }]), 'apply')
+    expect(storedModel(luna!.id)).toMatchObject({
+      displayName: 'Luna',
+      defaultEffort: 'max',
+      hardParams: null,
+    })
+  })
+
   it('任一条出错时整份不生效，并逐条报告问题', async () => {
     const groupsBefore = dbClient.db.select().from(schema.modelGroups).all().length
     const result = await transfer.importModelConfig(
