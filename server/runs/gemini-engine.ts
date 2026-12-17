@@ -13,6 +13,7 @@ import { classifyGeminiTerminal, isGeminiBlockedError } from '../provider/gemini
 import { addMessageUsage } from '../provider/usage'
 import { providerClientFromRow } from '../provider/client'
 import { UpstreamError } from '../provider/errors'
+import { isPlainObject } from '../provider/params'
 import type { ProviderReplayContext } from '../provider/reasoning-replay'
 import {
   collectProviderOpaqueStrings,
@@ -48,21 +49,31 @@ function replayContext(
     upstreamModelId: ctx.model.modelId,
   }
   if (ctx.model.kind === 'gemini_generate_content') {
-    if (truncated && hasUnresolvedPartCall(items)) return null
+    if (hasUnresolvedPartCall(items)) return null
     return { version: 1, protocol: 'gemini_generate_content', source, parts: items }
   }
   if (truncated && hasUnresolvedToolCall(items)) return null
   return { version: 1, protocol: 'gemini_interactions', source, steps: items }
 }
 
-/** generateContent 的代码和工具调用可能没有 id，截断时按各自的结果数量检查。 */
+/** 并行工具可能逆序返回，回放前按调用 id 配对。代码执行没有 id 时仍按数量检查。 */
 function hasUnresolvedPartCall(parts: Record<string, unknown>[]): boolean {
-  const count = (key: string) => parts.filter((part) => part[key]).length
-  return (
-    parts.some((part) => part.functionCall) ||
-    count('executableCode') !== count('codeExecutionResult') ||
-    count('toolCall') !== count('toolResponse')
-  )
+  const pending = new Set<string>()
+  let pendingCode = 0
+  for (const part of parts) {
+    if (part.functionCall) return true
+    if (part.executableCode) pendingCode++
+    if (part.codeExecutionResult) pendingCode--
+    if (isPlainObject(part.toolCall)) {
+      if (typeof part.toolCall.id !== 'string') return true
+      pending.add(part.toolCall.id)
+    }
+    if (isPlainObject(part.toolResponse)) {
+      if (typeof part.toolResponse.id !== 'string' || !pending.delete(part.toolResponse.id))
+        return true
+    }
+  }
+  return pending.size > 0 || pendingCode !== 0
 }
 
 /** 截断时可能留下没有结果的工具调用，这样的 steps 无法作为下一轮的历史回放。 */

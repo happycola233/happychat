@@ -106,23 +106,15 @@ export class GenerateContentStreamAccumulator {
     } else if (isPlainObject(part.executableCode)) {
       const { id, language, code } = part.executableCode
       this.codeId = `gemini-code-${this.hop}:${typeof id === 'string' ? id : index}`
-      this.resultId = undefined
-      // 与引擎的进展说明重分类一致，后续字节引用从正式回答开始计算。
-      if (!this.hasInlineImage) {
-        this.text = ''
-        this.partOffsets.clear()
-      }
-      effects.push(
-        { type: 'tool_call_start', index, stepType: 'code_execution_call' },
-        {
-          type: 'code_start',
-          id: this.codeId,
-          execution: {
-            code: typeof code === 'string' ? code : '',
-            ...(typeof language === 'string' ? { language: language.toLowerCase() } : {}),
-          },
+      this.startTool(index, 'code_execution_call', effects)
+      effects.push({
+        type: 'code_start',
+        id: this.codeId,
+        execution: {
+          code: typeof code === 'string' ? code : '',
+          ...(typeof language === 'string' ? { language: language.toLowerCase() } : {}),
         },
-      )
+      })
     } else if (isPlainObject(part.codeExecutionResult)) {
       const { id, outcome, output } = part.codeExecutionResult
       this.resultId =
@@ -152,13 +144,33 @@ export class GenerateContentStreamAccumulator {
         effects.push({ type: 'image', index, data, callId: this.resultId })
       }
     } else if (isPlainObject(part.toolCall)) {
-      const { toolType, args } = part.toolCall
-      if (toolType === 'GOOGLE_SEARCH_WEB' || toolType === 'GOOGLE_SEARCH_IMAGE') {
-        this.grounding.search(isPlainObject(args) ? args.queries : undefined, effects)
+      const call = part.toolCall
+      if (call.toolType === 'URL_CONTEXT') {
+        this.startTool(index, 'url_context_call', effects)
+        this.grounding.startPages(call, index, effects)
+      } else if (
+        call.toolType === 'GOOGLE_SEARCH_WEB' ||
+        call.toolType === 'GOOGLE_SEARCH_IMAGE' ||
+        call.toolType === 'GOOGLE_SEARCH'
+      ) {
+        this.startTool(index, 'google_search_call', effects)
+        this.grounding.startSearch(call, index, effects)
       }
+    } else if (isPlainObject(part.toolResponse)) {
+      this.grounding.finishTool(part.toolResponse, effects)
     } else if (part.functionCall) {
       this.functionCall = true
     }
+  }
+
+  private startTool(index: number, stepType: string, effects: GeminiStreamEffect[]) {
+    this.resultId = undefined
+    // 与引擎的进展说明重分类一致，后续字节引用从正式回答开始计算。
+    if (!this.hasInlineImage) {
+      this.text = ''
+      this.partOffsets.clear()
+    }
+    effects.push({ type: 'tool_call_start', index, stepType })
   }
 
   finish(): Record<string, unknown>[] {

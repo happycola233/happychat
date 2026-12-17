@@ -212,10 +212,12 @@ describe('ModelsPage model actions', () => {
     expect(JSON.parse(json.value)).toEqual({
       generationConfig: { thinkingConfig: { includeThoughts: true } },
       tools: [{ googleSearch: {} }, { urlContext: {} }, { codeExecution: {} }],
+      toolConfig: { includeServerSideToolInvocations: true },
     })
     expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh'])
     fill(modelId, 'gemini-nano-banana-3')
     expect(JSON.parse(json.value).tools).toEqual([{ googleSearch: {} }])
+    expect(JSON.parse(json.value)).not.toHaveProperty('toolConfig')
     fill(json, '')
     choose('Interactions')
     expect(JSON.parse(json.value)).toEqual(custom)

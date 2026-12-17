@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { ensureRunRoute, runOnSingleRoute } from '../testing/model-routes'
 import { DEFAULT_RETRY_POLICY } from '@shared/schemas/retry'
 import { buildGeminiInput } from '../provider/gemini'
+import { buildGeminiContents } from '../provider/gemini-generate-content'
 
 let temporaryDirectory: string
 let dbClient: typeof import('../db/client')
@@ -171,6 +172,174 @@ function savedMessage(id: string) {
 }
 
 describe('runGeminiEngine', () => {
+  it('generateContent 按调用展示搜索和网页读取，逆序返回与末帧汇总不重复建行，原始工具记录只在同源回放', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'gemini_generate_content'
+    const toolType = 'GOOGLE_SEARCH_WEB'
+    const urls = ['https://example.test/one', 'https://example.test/two']
+    const widget = '<a href="https://www.google.com/search?q=demo">查看</a><script>bad()</script>'
+    const parts = [
+      { text: '先查两处来源。' },
+      {
+        toolCall: { id: 'private-a', toolType, args: { queries: ['查询甲'] } },
+        thoughtSignature: 'private-sig-a',
+      },
+      {
+        toolCall: { id: 'private-b', toolType, args: { queries: ['查询乙'] } },
+        thoughtSignature: 'private-sig-b',
+      },
+      {
+        toolResponse: {
+          id: 'private-b',
+          toolType,
+          response: { search_suggestions: widget, opaque: 'private-value' },
+        },
+        thoughtSignature: 'private-result-b',
+      },
+      {
+        toolResponse: { id: 'private-a', toolType, response: {} },
+        thoughtSignature: 'private-result-a',
+      },
+      { text: '接着打开原文。' },
+      {
+        toolCall: { id: 'private-url', toolType: 'URL_CONTEXT', args: { urls } },
+        thoughtSignature: 'private-url-call',
+      },
+      {
+        toolResponse: {
+          id: 'private-url',
+          toolType: 'URL_CONTEXT',
+          response: {
+            url_metadata: [
+              { retrieved_url: urls[0], url_retrieval_status: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+              { retrieved_url: urls[1], url_retrieval_status: 'URL_RETRIEVAL_STATUS_PAYWALL' },
+            ],
+          },
+        },
+        thoughtSignature: 'private-url-result',
+      },
+      { text: '回答' },
+      { text: '', thoughtSignature: 'private-end' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sseResponse([
+          ...parts.map((part) => ({ candidates: [{ content: { role: 'model', parts: [part] } }] })),
+          {
+            candidates: [
+              {
+                finishReason: 'STOP',
+                groundingMetadata: {
+                  webSearchQueries: ['查询甲', '查询乙'],
+                  searchEntryPoint: { renderedContent: widget },
+                  groundingChunks: [{ web: { uri: 'https://source.test/ref' } }],
+                  groundingSupports: [
+                    {
+                      segment: { partIndex: 8, startIndex: 0, endIndex: 6 },
+                      groundingChunkIndices: [0],
+                    },
+                  ],
+                },
+                urlContextMetadata: { urlMetadata: urls.map((retrievedUrl) => ({ retrievedUrl })) },
+              },
+            ],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+          },
+        ]),
+      ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, {
+      ...fixture,
+      body: { contents: [] },
+    })
+    const saved = savedMessage(fixture.assistantMessage.id)
+    expect(saved.content).toEqual([{ type: 'output_text', text: '回答' }])
+    expect(saved.processSteps).toEqual([
+      { kind: 'commentary', text: '先查两处来源。' },
+      { kind: 'search', action: { type: 'search', queries: ['查询甲'] } },
+      {
+        kind: 'search',
+        action: {
+          type: 'search',
+          queries: ['查询乙'],
+          googleSearchSuggestions: [expect.stringContaining('google.com/search')],
+          sources: [{ url: 'https://source.test/ref' }],
+        },
+      },
+      { kind: 'commentary', text: '接着打开原文。' },
+      { kind: 'search', action: { type: 'open_page', url: urls[0], sources: [{ url: urls[0] }] } },
+      { kind: 'search', action: { type: 'open_page', url: urls[1], error: 'paywall' } },
+    ])
+    expect(saved.annotations).toMatchObject([
+      { url: 'https://source.test/ref', start_index: 0, end_index: 2 },
+    ])
+    const events = dbClient.db
+      .select()
+      .from(schema.runEvents)
+      .where(eq(schema.runEvents.runId, fixture.run.id))
+      .orderBy(schema.runEvents.sequenceNumber)
+      .all()
+    expect(JSON.stringify(events)).not.toMatch(/private-|thoughtSignature|<script>|toolResponse/)
+    const started = events.filter((e) => e.type === 'response.web_search_call.searching')
+    const done = events.filter((e) => e.type === 'response.web_search_call.completed')
+    expect(started).toHaveLength(4)
+    expect(done.map((e) => e.data.item_id)).toEqual([
+      started[1]!.data.item_id,
+      started[0]!.data.item_id,
+      started[2]!.data.item_id,
+      started[3]!.data.item_id,
+    ])
+    expect(done[1]!.sequenceNumber).toBeLessThan(
+      events.find((e) => e.data.delta === '接着打开原文。')!.sequenceNumber,
+    )
+    expect(done[3]!.sequenceNumber).toBeLessThan(
+      events.find((e) => e.data.delta === '回答')!.sequenceNumber,
+    )
+    const { selectGeminiReplayParts } = await import('./prepare')
+    const source = {
+      enabled: true,
+      context: saved.providerReplayContext,
+      providerId: fixture.provider.id,
+      providerBaseUrl: fixture.provider.baseUrl,
+      upstreamModelId: fixture.model.modelId,
+    }
+    expect(
+      buildGeminiContents([
+        { role: 'assistant', content: saved.content, geminiParts: selectGeminiReplayParts(source) },
+      ]),
+    ).toEqual([{ role: 'model', parts }])
+    expect(selectGeminiReplayParts({ ...source, enabled: false })).toBeUndefined()
+    expect(selectGeminiReplayParts({ ...source, upstreamModelId: 'another' })).toBeUndefined()
+  })
+
+  it('generateContent 截断时相同数量但不同 id 的调用与结果不进入私有历史', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'gemini_generate_content'
+    const toolType = 'GOOGLE_SEARCH_WEB'
+    const parts = [
+      { toolCall: { id: 'a', toolType, args: { queries: ['查询'] } } },
+      { toolResponse: { id: 'b', toolType, response: {} } },
+      { text: '部分回答' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          sseResponse([{ candidates: [{ content: { parts }, finishReason: 'MAX_TOKENS' }] }]),
+        ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, {
+      ...fixture,
+      body: { contents: [] },
+    })
+    expect(savedMessage(fixture.assistantMessage.id)).toMatchObject({
+      content: [{ type: 'output_text', text: '部分回答' }],
+      providerReplayContext: null,
+    })
+  })
+
   it('generateContent 逐帧展示摘要、代码、图片与正文，跨帧搜索引用按 UTF-8 定位，空签名块只私有回放', async () => {
     const fixture = await createFixture()
     fixture.model.kind = 'gemini_generate_content'

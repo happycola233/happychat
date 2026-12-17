@@ -197,6 +197,15 @@ export function buildRequestPreview(
           ? '联网和代码执行按当前开关启用，其他工具按高级 JSON 发送。'
           : '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
       }
+    if (
+      model.kind === 'gemini_generate_content' &&
+      (name === 'toolConfig' || name === 'tool_config')
+    )
+      return {
+        name,
+        source: '工具开关 · 高级 JSON',
+        description: '内置工具可返回每次调用与结果。未启用相应工具时省略调用记录选项。',
+      }
     if (name === 'generationConfig')
       return {
         name,

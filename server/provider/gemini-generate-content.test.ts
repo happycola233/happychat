@@ -23,6 +23,7 @@ describe('Gemini generateContent 请求', () => {
     expect(m.hardParams).toEqual({
       generationConfig: { thinkingConfig: { includeThoughts: true } },
       tools: [{ googleSearch: {} }, { urlContext: {} }, { codeExecution: {} }],
+      toolConfig: { includeServerSideToolInvocations: true },
     })
     expect(m.allowedEfforts.map((e) => e.value)).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(buildGenerateContentBody({ model: m, contents: [], instructions: null })).toEqual({
@@ -92,6 +93,7 @@ describe('Gemini generateContent 请求', () => {
         topP: 0.9,
       },
       tools: [{ googleSearch: {} }, { urlContext: {} }],
+      toolConfig: { includeServerSideToolInvocations: true },
     })
     expect(result.parameters.some((p) => p.source === '本次不发送')).toBe(false)
   })
@@ -128,6 +130,45 @@ describe('Gemini generateContent 请求', () => {
     })
     expect(request({ tools: [] }, true).tools).toEqual([])
     expect(request({ tools: [{ urlContext: {} }] })).not.toHaveProperty('tools')
+  })
+
+  it('只为支持的文本型号预设调用记录，按实际启用的工具筛选，保留手工配置', () => {
+    const enabled = { includeServerSideToolInvocations: true }
+    expect(model('google/gemini-3.8-flash').hardParams.toolConfig).toEqual(enabled)
+    for (const id of [
+      'gemini-2.0-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-3.1-flash-lite-image',
+      'gemini-nano-banana-3',
+      'custom',
+    ]) {
+      expect(model(id).hardParams).not.toHaveProperty('toolConfig')
+    }
+    const request = (hardParams: Record<string, unknown>, web_search = true) =>
+      buildGenerateContentBody({
+        model: { ...model(), hardParams },
+        contents: [],
+        instructions: null,
+        userParams: { web_search },
+      })
+    const preset = model().hardParams
+    expect(request(preset, false)).not.toHaveProperty('toolConfig')
+    expect(request(preset).toolConfig).toEqual(enabled)
+    expect(request({ ...preset, tools: [{ codeExecution: {} }] })).not.toHaveProperty('toolConfig')
+    expect(request({ tools: preset.tools })).not.toHaveProperty('toolConfig')
+    const disabled = { includeServerSideToolInvocations: false }
+    expect(request({ ...preset, toolConfig: disabled }).toolConfig).toEqual(disabled)
+    const custom = {
+      tools: [{ url_context: {} }],
+      tool_config: {
+        include_server_side_tool_invocations: true,
+        function_calling_config: { mode: 'VALIDATED' },
+      },
+    }
+    expect(request(custom).tool_config).toEqual(custom.tool_config)
+    expect(request(custom, false).tool_config).toEqual({
+      function_calling_config: { mode: 'VALIDATED' },
+    })
   })
 
   it('预算型号关闭时发 0，老非思考模型不发 thinkingConfig，别名按实际上游型号映射', () => {

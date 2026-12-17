@@ -1,4 +1,5 @@
 import { parseFragment, serialize, type DefaultTreeAdapterTypes } from 'parse5'
+import { isGoogleSearchLink } from '@shared/util/url'
 import { isPlainObject } from './params'
 
 const WIDGET_ELEMENTS = new Set([
@@ -27,18 +28,6 @@ const WIDGET_ELEMENTS = new Set([
   'title',
 ])
 
-function isSearchLink(value: string): boolean {
-  if (!URL.canParse(value)) return false
-  const url = new URL(value)
-  if (url.protocol !== 'https:') return false
-  return (
-    ((url.hostname === 'www.google.com' || url.hostname === 'google.com') &&
-      url.pathname === '/search') ||
-    (url.hostname === 'vertexaisearch.cloud.google.com' &&
-      url.pathname.startsWith('/grounding-api-redirect/'))
-  )
-}
-
 /** 兼容网关返回的 HTML 属于外部输入。保留原样式与图标，链接只能打开 Google 搜索。 */
 export function googleSearchWidget(html: string): string | null {
   const fragment = parseFragment(html)
@@ -54,7 +43,7 @@ export function googleSearchWidget(html: string): string | null {
           !['href', 'target', 'rel', 'ping', 'download', 'srcset'].includes(name),
       )
       if (node.tagName === 'a') {
-        if (!href || !isSearchLink(href)) return false
+        if (!href || !isGoogleSearchLink(href)) return false
         node.attrs.push(
           { name: 'href', value: href },
           { name: 'target', value: '_blank' },

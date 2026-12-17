@@ -130,6 +130,7 @@ export function migrateHardParamsFromGemini(text: string): string {
     'generationConfig',
     'safetySettings',
     'toolConfig',
+    'tool_config',
     'cachedContent',
     'systemInstruction',
     'system_instruction',

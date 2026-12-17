@@ -138,13 +138,20 @@ export function createGenerateContentDefaultHardParams(
 ): ModelHardParams {
   const generationConfig: Record<string, unknown> = {}
   if (profile.thinkingLevels.length) generationConfig.thinkingConfig = { includeThoughts: true }
-  if (/^gemini-(?:nano-banana-|.*-image(?:-|$))/.test(modelIdLeaf(modelId))) {
-    generationConfig.responseModalities = ['TEXT', 'IMAGE']
-  }
+  const id = modelIdLeaf(modelId)
+  const imageModel = /^gemini-(?:nano-banana-|.*-image(?:-|$))/.test(id)
+  if (imageModel) generationConfig.responseModalities = ['TEXT', 'IMAGE']
+  // Gemini 3/4 文本模型可随流返回内置工具的调用和结果，供后续轮次原样回放。
+  // https://aistudio.google.com/docs/tool-combination?generate-content=true
+  const includeInvocations =
+    !imageModel &&
+    /^gemini-[34](?:[.-]|$)/.test(id) &&
+    profile.toolTypes.some((type) => GEMINI_WEB_TOOL_TYPES.includes(type))
   const tools = profile.toolTypes.map((type) => ({ [GENERATE_CONTENT_TOOLS[type]!]: {} }))
   return {
     ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
     ...(tools.length ? { tools } : {}),
+    ...(includeInvocations ? { toolConfig: { includeServerSideToolInvocations: true } } : {}),
   }
 }
 

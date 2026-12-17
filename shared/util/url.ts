@@ -40,6 +40,19 @@ export function geminiGenerateContentPath(modelId: string, stream: boolean): `/$
   return `/models/${id}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`
 }
 
+/** Google 搜索建议允许直达搜索页，也允许 Google 返回的带签名跳转链接。 */
+export function isGoogleSearchLink(value: string): boolean {
+  if (!URL.canParse(value)) return false
+  const url = new URL(value)
+  if (url.protocol !== 'https:') return false
+  return (
+    ((url.hostname === 'www.google.com' || url.hostname === 'google.com') &&
+      url.pathname === '/search') ||
+    (url.hostname === 'vertexaisearch.cloud.google.com' &&
+      url.pathname.startsWith('/grounding-api-redirect/'))
+  )
+}
+
 /** 将不可信上游 URL 收敛为可安全点击的绝对网页地址。 */
 export function safeHttpUrl(url: string): string | null {
   try {

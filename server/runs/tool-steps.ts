@@ -51,6 +51,13 @@ export class ToolStepTracker {
         })
         return
       }
+      case 'search_metadata': {
+        // generateContent 的引用来源可能在回答末尾才到达。随 run.done 一并下发，
+        // 已经完成的搜索不再触发一次开始或结束事件。
+        const { step } = this.searchSteps.get(effect.id)!
+        step.action = { ...step.action, ...effect.patch }
+        return
+      }
       case 'code_start':
       case 'code_update': {
         const entry =

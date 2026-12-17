@@ -49,22 +49,30 @@ export function generateContentThinking(modelId: string, effort: string | null) 
   return { thinkingLevel: effort.toUpperCase() }
 }
 
-/** REST 既接受 camelCase 也接受 proto 字段名。每个 Tool 可同时配置多种能力，按键筛选。 */
+// REST 既接受 camelCase 也接受 proto 字段名。
+const WEB_TOOL_KEYS = [
+  'googleSearch',
+  'google_search',
+  'googleSearchRetrieval',
+  'google_search_retrieval',
+  'urlContext',
+  'url_context',
+]
+// 地图和文件搜索可由管理员单独配置。代码执行自带调用和结果，无需此选项。
+const INVOCATION_TOOL_KEYS = [
+  ...WEB_TOOL_KEYS,
+  'googleMaps',
+  'google_maps',
+  'fileSearch',
+  'file_search',
+]
+
+/** 每个 Tool 可同时配置多种能力，按键筛选。 */
 function activeTools(configured: unknown, web: boolean, code: boolean) {
   if (!Array.isArray(configured)) return
   const tools = configured.filter(isPlainObject).flatMap((tool) => {
     const active = { ...tool }
-    if (!web) {
-      for (const key of [
-        'googleSearch',
-        'google_search',
-        'googleSearchRetrieval',
-        'google_search_retrieval',
-        'urlContext',
-        'url_context',
-      ])
-        delete active[key]
-    }
+    if (!web) for (const key of WEB_TOOL_KEYS) delete active[key]
     if (!code) {
       delete active.codeExecution
       delete active.code_execution
@@ -145,5 +153,19 @@ export function buildGenerateContentBody({
     effectiveCodeExecutionEnabled(model, userParams) && !hasDocument,
   )
   if (tools) body.tools = tools
+  // 只剪去没有适用工具的调用记录选项，保留自定义工具设置，不改动模型的原始模板。
+  if (!tools?.some((tool) => INVOCATION_TOOL_KEYS.some((key) => key in tool))) {
+    for (const field of ['toolConfig', 'tool_config']) {
+      const config = body[field]
+      if (!isPlainObject(config)) continue
+      const {
+        includeServerSideToolInvocations: _include,
+        include_server_side_tool_invocations: _snakeInclude,
+        ...rest
+      } = config
+      if (Object.keys(rest).length) body[field] = rest
+      else delete body[field]
+    }
+  }
   return body
 }

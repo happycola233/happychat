@@ -1292,14 +1292,19 @@ function ModelEditorForm({
               <div className="space-y-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
                 <p>
                   在 <code>generationConfig.thinkingConfig</code> 中开启{' '}
-                  <code>includeThoughts</code> 可实时查看模型返回的思考摘要。 思考档位使用{' '}
+                  <code>includeThoughts</code> 可实时查看模型返回的思考摘要。思考档位使用{' '}
                   <code>thinkingLevel</code>，预算型模型使用 <code>thinkingBudget</code>
                   。手动指定其中一项会覆盖所选档位。
                 </p>
                 <p>
                   联网开关控制 <code>googleSearch</code> 和 <code>urlContext</code>
-                  ，代码执行开关控制 <code>codeExecution</code>。 携带 PDF
+                  ，代码执行开关控制 <code>codeExecution</code>。携带 PDF
                   时暂停代码执行。删除工具模板后，打开开关也不会添加该工具。
+                </p>
+                <p>
+                  将 <code className="break-all">toolConfig.includeServerSideToolInvocations</code>{' '}
+                  设为 <code>true</code>{' '}
+                  可逐次查看搜索和网页读取进度。开启「回传提供商私有上下文」后，后续对话还能沿用这些工具记录。
                 </p>
               </div>
             ) : kind === 'gemini' ? (
