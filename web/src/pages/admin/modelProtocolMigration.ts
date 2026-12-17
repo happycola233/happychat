@@ -4,6 +4,8 @@ import type {
   ModelParams,
   ProviderProtocol,
 } from '@shared/types/domain'
+import { GENERATE_CONTENT_TOOLS } from '@shared/util/gemini'
+import { providerProtocolSupportsModelKind } from '@shared/util/providerProtocol'
 
 function parseHardParams(text: string): Record<string, unknown> | null {
   const trimmed = text.trim()
@@ -48,7 +50,13 @@ function isAnthropicServerTool(tool: unknown): boolean {
 }
 
 const OPENAI_TOOL_TYPES = new Set(['web_search', 'x_search'])
-const GEMINI_TOOL_TYPES = new Set(['google_search', 'url_context', 'code_execution'])
+const GEMINI_TOOL_TYPES = new Set(Object.keys(GENERATE_CONTENT_TOOLS))
+const GENERATE_TOOL_KEYS = new Set([...GEMINI_TOOL_TYPES, ...Object.values(GENERATE_CONTENT_TOOLS)])
+
+function geminiToolKey(tool: unknown): string | undefined {
+  if (typeof tool !== 'object' || !tool) return
+  return toolTypeOf(tool) ?? Object.keys(tool).find((key) => GENERATE_TOOL_KEYS.has(key))
+}
 /** OpenAI Responses 与 Anthropic 专属的顶层字段，跨到其他原生协议时移除。 */
 const OPENAI_ONLY_KEYS = ['reasoning', 'include', 'prompt_cache_key', 'max_output_tokens', 'store']
 const ANTHROPIC_ONLY_KEYS = ['cache_control', 'thinking', 'output_config']
@@ -107,7 +115,7 @@ export function migrateHardParamsToGemini(text: string, preset: ModelHardParams)
     : []
   delete migrated.tools
   const presetTools = ((preset.tools as unknown[]) ?? []).filter(
-    (tool) => !retainedTools.some((retained) => toolTypeOf(retained) === toolTypeOf(tool)),
+    (tool) => !retainedTools.some((retained) => geminiToolKey(retained) === geminiToolKey(tool)),
   )
   const tools = [...presetTools, ...retainedTools]
   return JSON.stringify({ ...preset, ...migrated, ...(tools.length ? { tools } : {}) }, null, 2)
@@ -117,9 +125,22 @@ export function migrateHardParamsFromGemini(text: string): string {
   const current = parseHardParams(text)
   if (!current) return text
   const migrated = { ...current }
-  delete migrated.generation_config
+  for (const key of [
+    'generation_config',
+    'generationConfig',
+    'safetySettings',
+    'toolConfig',
+    'cachedContent',
+    'systemInstruction',
+    'system_instruction',
+    'contents',
+    'input',
+  ])
+    delete migrated[key]
   if (Array.isArray(migrated.tools)) {
-    const remainingTools = migrated.tools.filter((tool) => !isToolWithType(tool, GEMINI_TOOL_TYPES))
+    const remainingTools = migrated.tools.filter(
+      (tool) => !GENERATE_TOOL_KEYS.has(geminiToolKey(tool) ?? ''),
+    )
     if (remainingTools.length > 0) migrated.tools = remainingTools
     else delete migrated.tools
   }
@@ -155,6 +176,6 @@ export function modelKindForProviderProtocol(
   currentKind: ModelKind,
   protocol: ProviderProtocol,
 ): ModelKind {
-  if (protocol === 'anthropic' || protocol === 'gemini') return protocol
-  return currentKind === 'anthropic' || currentKind === 'gemini' ? 'responses' : currentKind
+  if (providerProtocolSupportsModelKind(protocol, currentKind)) return currentKind
+  return protocol === 'openai' ? 'responses' : protocol
 }

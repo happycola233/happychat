@@ -10,7 +10,7 @@ import {
   geminiInputHasDocument,
   mapGeminiUsage,
   resolveGroundingRedirect,
-  resolveGeminiCitations,
+  resolveGeminiSources,
 } from './gemini'
 import type { RequestModelConfig } from './params'
 import { inferModelDefaults } from './model-defaults'
@@ -421,11 +421,11 @@ describe('resolveGroundingRedirect', () => {
       throw new Error('canceled')
     })
     vi.stubGlobal('fetch', fetchMock)
-    const pending = resolveGeminiCitations(citations, abort.signal)
+    const pending = resolveGeminiSources(citations, [], abort.signal)
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(String(fetchMock.mock.calls[1]![0])).toBe(citations[2]!.url)
     abort.abort()
-    await expect(pending).resolves.toEqual(citations)
+    await expect(pending).resolves.toEqual({ annotations: citations, processSteps: [] })
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
   it('只解析 Google 搜索的跳转链接，失败时保留原链接', async () => {

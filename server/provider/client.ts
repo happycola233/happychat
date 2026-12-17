@@ -1,7 +1,12 @@
 import type { ProviderProtocol } from '@shared/types/domain'
 import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
 import { modelIdLeaf } from '@shared/util/modelId'
-import { joinAnthropicUrl, joinBaseUrl, joinGeminiUrl } from '@shared/util/url'
+import {
+  geminiGenerateContentPath,
+  joinAnthropicUrl,
+  joinBaseUrl,
+  joinGeminiUrl,
+} from '@shared/util/url'
 import type { providers } from '../db/schema'
 import { type ChatStreamEvent, parseChatStream } from './chat'
 import { UpstreamError, networkError, toUpstreamError } from './errors'
@@ -259,13 +264,19 @@ export class ProviderClient {
     }
   }
 
-  private async postGeminiInteraction(body: unknown, signal?: AbortSignal): Promise<Response> {
-    return this.post(
-      joinGeminiUrl(this.baseUrl, '/interactions'),
+  private async postGemini(
+    path: `/${string}`,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const res = await this.post(
+      joinGeminiUrl(this.baseUrl, path),
       this.geminiHeaders(true),
       body,
       signal,
     )
+    if (!res.ok) throw await toUpstreamError(res)
+    return res
   }
 
   /** POST /v1beta/interactions（非流式）：用于标题生成等短任务。 */
@@ -273,18 +284,37 @@ export class ProviderClient {
     body: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const res = await this.postGeminiInteraction({ ...body, stream: false }, signal)
-    if (!res.ok) throw await toUpstreamError(res)
+    const res = await this.postGemini('/interactions', { ...body, stream: false }, signal)
     return res.json()
   }
 
   /** POST /v1beta/interactions（流式）：返回 Interactions 原生 SSE 事件。 */
-  async *createGeminiInteractionStream(
+  createGeminiInteractionStream(
     body: Record<string, unknown>,
     signal?: AbortSignal,
   ): AsyncGenerator<StreamEvent> {
-    const res = await this.postGeminiInteraction({ ...body, stream: true }, signal)
-    if (!res.ok) throw await toUpstreamError(res)
+    return this.streamGemini('/interactions', { ...body, stream: true }, signal)
+  }
+
+  async generateContent(
+    modelId: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    const res = await this.postGemini(geminiGenerateContentPath(modelId, false), body, signal)
+    return res.json()
+  }
+
+  streamGenerateContent(modelId: string, body: Record<string, unknown>, signal?: AbortSignal) {
+    return this.streamGemini(geminiGenerateContentPath(modelId, true), body, signal)
+  }
+
+  private async *streamGemini(
+    path: `/${string}`,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): AsyncGenerator<StreamEvent> {
+    const res = await this.postGemini(path, body, signal)
     if (!res.body) throw new UpstreamError({ message: '上游未返回流式响应', status: res.status })
     try {
       yield* parseSSEStream(res.body)

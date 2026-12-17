@@ -300,8 +300,9 @@ export interface BillingUsage {
   startedAt: number
 }
 
-/** gemini 指 Gemini Interactions API（/v1beta/interactions），不是旧的 generateContent。 */
-export type ModelKind = 'responses' | 'chat' | 'anthropic' | 'gemini' | 'image'
+/** 已有的 gemini 保持 Interactions 语义，同一 Gemini 供应商可按模型另选 generateContent。 */
+export type GeminiModelKind = 'gemini' | 'gemini_generate_content'
+export type ModelKind = 'responses' | 'chat' | 'anthropic' | GeminiModelKind | 'image'
 
 /**
  * 模型在用户端的开放范围。

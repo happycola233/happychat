@@ -306,7 +306,12 @@ function importEntry(ctx: ImportContext, raw: unknown, index: number): ConfigImp
   const inferred =
     protocol === 'openai' && fields.kind === 'chat'
       ? openAITextModelDefaults(fields.modelId!, 'chat')
-      : inferModelDefaults(fields.modelId!, protocol)
+      : inferModelDefaults(
+          fields.modelId!,
+          protocol === 'gemini' && fields.kind === 'gemini_generate_content'
+            ? fields.kind
+            : protocol,
+        )
   // 导入自定义档位子集时，未指定的默认值不能指向被移除的档位。
   if (
     fields.allowedEfforts &&

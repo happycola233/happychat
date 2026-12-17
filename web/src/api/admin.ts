@@ -111,7 +111,10 @@ export const updateProvider = (id: string, input: ProviderUpdateInput) =>
 export const deleteProvider = (id: string) => apiDelete<{ ok: true }>(`/admin/providers/${id}`)
 export const testProvider = (id: string) =>
   apiPost<ProviderTestResult>(`/admin/providers/${id}/test`)
-export const syncModels = (id: string) => apiPost<SyncModelsResult>(`/admin/providers/${id}/sync`)
+export const syncModels = (id: string, geminiKind?: ModelImportInput['geminiKind']) =>
+  apiPost<SyncModelsResult>(
+    `/admin/providers/${id}/sync${geminiKind ? `?geminiKind=${geminiKind}` : ''}`,
+  )
 export const getProviderCatalog = (id: string) =>
   apiGet<{ models: UpstreamCatalogModelDTO[] }>(`/admin/providers/${id}/catalog`).then(
     (r) => r.models,

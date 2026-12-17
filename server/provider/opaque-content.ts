@@ -4,6 +4,9 @@ const PROVIDER_OPAQUE_KEYS = new Set([
   'encrypted_stdout',
   'signature',
   'continuation_token',
+  'continuationToken',
+  'thoughtSignature',
+  'thought_signature',
 ])
 
 /** 收集请求或事件中的提供商私有 opaque 值，供错误文案精确脱敏。 */
@@ -46,7 +49,7 @@ export function redactProviderOpaqueContent(
   sensitiveValues: readonly string[] = [],
 ): string {
   let redacted = text.replace(
-    /"(encrypted_content|encrypted_index|encrypted_stdout|signature|continuation_token)"\s*:\s*"(?:\\.|[^"\\])*"/gi,
+    /"(encrypted_content|encrypted_index|encrypted_stdout|signature|continuation_?token|thought_?signature)"\s*:\s*"(?:\\.|[^"\\])*"/gi,
     '"$1":null',
   )
   for (const sensitiveValue of sensitiveValues) {

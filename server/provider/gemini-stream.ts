@@ -2,7 +2,7 @@ import { safeHttpUrl } from '@shared/util/url'
 import { geminiFailure } from './gemini-terminal'
 import { isPlainObject } from './params'
 import type { StreamEvent } from './sse-parse'
-import type { GeminiStep, GeminiUsage } from './gemini'
+import { mapGeminiUsage, type GeminiStep, type GeminiUsage } from './gemini'
 import { UpstreamError } from './errors'
 import { googleSearchSuggestions } from './google-search-suggestions'
 import type { ToolStepEffect } from './tool-step-effects'
@@ -11,7 +11,7 @@ export type GeminiStreamEffect =
   | { type: 'text'; index: number; delta: string }
   | { type: 'image'; index: number; data: string; callId?: string }
   | { type: 'thinking'; index: number; delta: string }
-  /** 注释紧随所属文本块，区间相对该块计算。 */
+  /** 区间按字节计数，blockText 是从所属文本块开始到当前正文末尾的文字。 */
   | { type: 'citation'; index: number; annotation: unknown; blockText: string }
   /** 任一工具调用 step 开始（服务端工具或客户端函数）。 */
   | { type: 'tool_call_start'; index: number; stepType: string }
@@ -58,6 +58,14 @@ export class GeminiStreamAccumulator {
   continuationToken: string | null = null
   usage: GeminiUsage = {}
   receivedTerminalEvent = false
+
+  get responseId() {
+    return this.interactionId
+  }
+
+  get messageUsage() {
+    return mapGeminiUsage(this.usage)
+  }
 
   accept(event: StreamEvent): GeminiStreamEffect[] {
     const eventType = typeof event.data.event_type === 'string' ? event.data.event_type : event.type

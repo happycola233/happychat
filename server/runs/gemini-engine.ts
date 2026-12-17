@@ -6,18 +6,14 @@ import type {
   UrlCitation,
 } from '@shared/types/domain'
 import { RUN_EVENT_TYPE } from '@shared/types/events'
-import {
-  geminiCitation,
-  mapGeminiUsage,
-  resolveGeminiCitations,
-  type GeminiStep,
-} from '../provider/gemini'
+import { geminiCitation, resolveGeminiSources, type GeminiStep } from '../provider/gemini'
 import { GeminiStreamAccumulator } from '../provider/gemini-stream'
+import { GenerateContentStreamAccumulator } from '../provider/gemini-generate-stream'
 import { classifyGeminiTerminal, isGeminiBlockedError } from '../provider/gemini-terminal'
 import { addMessageUsage } from '../provider/usage'
 import { providerClientFromRow } from '../provider/client'
 import { UpstreamError } from '../provider/errors'
-import type { GeminiReplayContextV1 } from '../provider/reasoning-replay'
+import type { ProviderReplayContext } from '../provider/reasoning-replay'
 import {
   collectProviderOpaqueStrings,
   redactProviderOpaqueContent,
@@ -40,18 +36,33 @@ const EMPTY_USAGE: MessageUsage = {
   totalTokens: 0,
 }
 
-function replayContext(ctx: EngineContext, steps: GeminiStep[]): GeminiReplayContextV1 | null {
-  if (!ctx.model.replayProviderContext || steps.length === 0) return null
-  return {
-    version: 1,
-    protocol: 'gemini_interactions',
-    source: {
-      providerId: ctx.provider.id,
-      providerBaseUrl: ctx.provider.baseUrl,
-      upstreamModelId: ctx.model.modelId,
-    },
-    steps,
+function replayContext(
+  ctx: EngineContext,
+  items: Record<string, unknown>[],
+  truncated: boolean,
+): ProviderReplayContext | null {
+  if (!ctx.model.replayProviderContext || items.length === 0) return null
+  const source = {
+    providerId: ctx.provider.id,
+    providerBaseUrl: ctx.provider.baseUrl,
+    upstreamModelId: ctx.model.modelId,
   }
+  if (ctx.model.kind === 'gemini_generate_content') {
+    if (truncated && hasUnresolvedPartCall(items)) return null
+    return { version: 1, protocol: 'gemini_generate_content', source, parts: items }
+  }
+  if (truncated && hasUnresolvedToolCall(items)) return null
+  return { version: 1, protocol: 'gemini_interactions', source, steps: items }
+}
+
+/** generateContent 的代码和工具调用可能没有 id，截断时按各自的结果数量检查。 */
+function hasUnresolvedPartCall(parts: Record<string, unknown>[]): boolean {
+  const count = (key: string) => parts.filter((part) => part[key]).length
+  return (
+    parts.some((part) => part.functionCall) ||
+    count('executableCode') !== count('codeExecutionResult') ||
+    count('toolCall') !== count('toolResponse')
+  )
 }
 
 /** 截断时可能留下没有结果的工具调用，这样的 steps 无法作为下一轮的历史回放。 */
@@ -74,7 +85,7 @@ function hasUnresolvedToolCall(steps: GeminiStep[]): boolean {
   )
 }
 
-/** Gemini Interactions 引擎：原生消费 step SSE，并翻译成本站统一事件协议。 */
+/** 两种 Gemini 协议各自解析上游，共用过程轨、续跑、附件落库与用量结算。 */
 export async function runGeminiEngine(execution: RunExecution): Promise<void> {
   await executeRun(execution, runGeminiAttempt)
 }
@@ -104,7 +115,8 @@ async function runGeminiAttempt(
    * 随后出现工具调用时，把尚未配图的前置说明改归 commentary。跨续跑分段保留。
    */
   let pendingAnswer: { itemId: string; processStepIndex: number } | null = null
-  const rawSteps: GeminiStep[] = []
+  const replayItems: Record<string, unknown>[] = []
+  const generateContent = ctx.model.kind === 'gemini_generate_content'
 
   try {
     const client = providerClientFromRow(ctx.provider, upstreamResponseTiming)
@@ -113,19 +125,23 @@ async function runGeminiAttempt(
 
     for (let hop = 0; ; hop++) {
       const billingStartedAt = Date.now()
-      const accumulator = new GeminiStreamAccumulator()
+      const accumulator = generateContent
+        ? new GenerateContentStreamAccumulator(hop)
+        : new GeminiStreamAccumulator()
+      const stream = generateContent
+        ? client.streamGenerateContent(ctx.model.modelId, requestBody, ctx.abortController.signal)
+        : client.createGeminiInteractionStream(requestBody, ctx.abortController.signal)
+      let firstEvent = true
 
       try {
-        for await (const event of client.createGeminiInteractionStream(
-          requestBody,
-          ctx.abortController.signal,
-        )) {
+        for await (const event of stream) {
           const eventType =
             typeof event.data.event_type === 'string' ? event.data.event_type : event.type
-          // interaction.created 才表示上游开始响应；续跑分段仍属于同次尝试，沿用第一段的起点。
-          if (hop === 0 && eventType === 'interaction.created') {
+          // generateContent 没有独立的 created 事件，使用首帧。续跑沿用第一段起点。
+          if (hop === 0 && (generateContent ? firstEvent : eventType === 'interaction.created')) {
             persistEmit('response.created', {})
           }
+          firstEvent = false
           collectProviderOpaqueStrings(event.data).forEach((value) =>
             sensitiveProviderContent.add(value),
           )
@@ -206,7 +222,7 @@ async function runGeminiAttempt(
                 summary_index: 0,
               })
             } else if (effect.type === 'citation') {
-              // 注释到达时，所属文本块位于正文末尾。
+              // blockText 从引用所属块开始，可能跨多个流式片段。
               const citation = geminiCitation(
                 effect.annotation,
                 effect.blockText,
@@ -225,15 +241,15 @@ async function runGeminiAttempt(
         }
       } finally {
         // 流内报错或断流时也保留已经上报的用量，重试不会抹去失败尝试的成本。
-        const segment = mapGeminiUsage(accumulator.usage)
+        const segment = accumulator.messageUsage
         usage = addMessageUsage(usage, {
           ...segment,
           billingSegments: [{ ...segment, startedAt: billingStartedAt }],
         })
-        upstreamResponseId = accumulator.interactionId ?? upstreamResponseId
+        upstreamResponseId = accumulator.responseId ?? upstreamResponseId
       }
 
-      rawSteps.push(...accumulator.finish())
+      for (const item of accumulator.finish()) replayItems.push(item)
       finalStatus = accumulator.status
 
       if (finalStatus !== 'requires_continuation') break
@@ -244,8 +260,12 @@ async function runGeminiAttempt(
           type: 'continuation_limit',
         })
       }
-      // store=false 时续跑重发原始输入，由 continuation_token 指明已生成的进度。
-      requestBody = { ...ctx.body, continuation_token: accumulator.continuationToken }
+      // 两种接口都重发原始请求，不能把本段输出再拼进历史。
+      requestBody = {
+        ...ctx.body,
+        [generateContent ? 'continuationToken' : 'continuation_token']:
+          accumulator.continuationToken,
+      }
     }
 
     const terminal = classifyGeminiTerminal(finalStatus)
@@ -287,8 +307,6 @@ async function runGeminiAttempt(
     }
   }
 
-  const truncatedWithUnresolvedToolCall = state === 'incomplete' && hasUnresolvedToolCall(rawSteps)
-
   return {
     run: ctx.run,
     assistantMessage: ctx.assistantMessage,
@@ -299,11 +317,9 @@ async function runGeminiAttempt(
     ...(images.length
       ? { content: [...(text ? [{ type: 'output_text' as const, text }] : []), ...images] }
       : {}),
-    processSteps,
-    annotations:
-      state === 'completed' || state === 'incomplete'
-        ? await resolveGeminiCitations(annotations, ctx.abortController.signal)
-        : annotations,
+    ...(state === 'completed' || state === 'incomplete'
+      ? await resolveGeminiSources(annotations, processSteps, ctx.abortController.signal)
+      : { annotations, processSteps }),
     usage,
     incompleteReason,
     errorMessage,
@@ -311,7 +327,7 @@ async function runGeminiAttempt(
     errorCode,
     httpStatus,
     upstreamResponseId,
-    providerReplayContext: truncatedWithUnresolvedToolCall ? null : replayContext(ctx, rawSteps),
+    providerReplayContext: replayContext(ctx, replayItems, state === 'incomplete'),
     startedAt,
     upstreamResponseLatencyMs: upstreamResponseTiming.latencyMs,
     persistEmit,

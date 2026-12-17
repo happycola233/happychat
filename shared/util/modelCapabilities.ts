@@ -1,5 +1,6 @@
 import type { ModelCapabilities, ModelKind } from '../types/domain'
 import { modelKindSupportsCodeExecution } from './codeExecution'
+import { isNativeModelKind } from './providerProtocol'
 
 /**
  * 能力位是逐步追加的：历史入库记录只包含当时存在的键（例如 2026-07 之前没有 `x_search`）。
@@ -35,6 +36,7 @@ export function normalizeModelCapabilitiesForKind(
     code_execution: modelKindSupportsCodeExecution(kind) && Boolean(capabilities?.code_execution),
   }
   if (kind === 'chat') return { ...normalized, web_search: false, x_search: false }
+  if (isNativeModelKind(kind)) return { ...normalized, x_search: false }
   if (kind === 'image') return { ...normalized, artifacts: false }
   return normalized
 }

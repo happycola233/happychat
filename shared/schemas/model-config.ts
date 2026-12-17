@@ -320,6 +320,15 @@ export const modelRoutesSchema = z
     return new Set(ids).size === ids.length
   }, '线路 ID 不能重复')
 
+const modelKindSchema = z.enum([
+  'responses',
+  'chat',
+  'anthropic',
+  'gemini',
+  'gemini_generate_content',
+  'image',
+])
+
 export const modelUpdateSchema = z.object({
   usageNotice: modelUsageNoticeSchema.nullable().optional(),
   routes: modelRoutesSchema.optional(),
@@ -330,7 +339,7 @@ export const modelUpdateSchema = z.object({
   icon: modelIconSchema.nullable().optional(),
   groupId: z.string().min(1).nullable().optional(),
   enabled: z.boolean().optional(),
-  kind: z.enum(['responses', 'chat', 'anthropic', 'gemini', 'image']).optional(),
+  kind: modelKindSchema.optional(),
   capabilities: capabilitiesSchema.optional(),
   defaultSystemPrompt: z.string().nullable().optional(),
   defaultParams: modelParamsSchema.nullable().optional(),
@@ -366,7 +375,7 @@ export const modelCreateSchema = z.object({
   tags: modelTagsSchema.default([]),
   icon: modelIconSchema.nullable().default(null),
   groupId: z.string().min(1).nullable().default(null),
-  kind: z.enum(['responses', 'chat', 'anthropic', 'gemini', 'image']).default('responses'),
+  kind: modelKindSchema.default('responses'),
   enabled: z.boolean().default(true),
   capabilities: capabilitiesSchema.default(defaultCapabilities),
   defaultSystemPrompt: z.string().nullable().optional(),
@@ -384,6 +393,7 @@ export const modelCreateSchema = z.object({
 
 /** 管理端从上游目录挑选模型批量添加（每个 id 新建一个实例，同 id 可多实例）。 */
 export const modelImportSchema = z.object({
+  geminiKind: modelKindSchema.extract(['gemini', 'gemini_generate_content']).optional(),
   modelIds: z
     .array(z.string().trim().min(1).max(120))
     .min(1, '请选择要添加的模型')

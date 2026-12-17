@@ -16,6 +16,7 @@ import { insertModelRoute, runOnSingleRoute, runRouteOf } from '../testing/model
 import type { RunRoute } from './types'
 import { DEFAULT_RETRY_POLICY, type RetryPolicy } from '@shared/schemas/retry'
 import type { ModelKind, ModelPricing } from '@shared/types/domain'
+import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
 import { initialLive, reduceEvent, reduceEvents } from '../../web/src/sse/eventReducer'
 
 let directory: string
@@ -53,6 +54,7 @@ beforeAll(async () => {
     chat: onSingleRoute((await import('./chat-engine')).runChatEngine),
     anthropic: onSingleRoute((await import('./anthropic-engine')).runAnthropicEngine),
     gemini: onSingleRoute((await import('./gemini-engine')).runGeminiEngine),
+    gemini_generate_content: onSingleRoute((await import('./gemini-engine')).runGeminiEngine),
     image: onSingleRoute((await import('./image-run')).runImageEngine),
   }
 })
@@ -97,7 +99,7 @@ function fixture(kind: ModelKind = 'responses', reasoning = false) {
       name: 'Retry provider',
       baseUrl: 'https://example.test/v1',
       apiKey: 'test-key',
-      protocol: kind === 'anthropic' ? 'anthropic' : 'openai',
+      protocol: providerProtocolOfModelKind(kind),
     })
     .returning()
     .get()

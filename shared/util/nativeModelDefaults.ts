@@ -9,17 +9,19 @@ import {
 } from './anthropic'
 import {
   createGeminiDefaultHardParams,
+  createGenerateContentDefaultHardParams,
   GEMINI_CODE_EXECUTION_TOOL_TYPE,
   GEMINI_WEB_TOOL_TYPES,
   geminiDefaultReasoningEffort,
   geminiModelProfile,
   geminiReasoningEffortOptions,
 } from './gemini'
+import type { NativeModelKind } from './providerProtocol'
 
 /** 目录同步、配置导入和手动添加共用。私有上下文包含多轮必需的思考签名和工具结果。 */
 export function nativeModelDefaults(
   modelId: string,
-  kind: 'anthropic' | 'gemini',
+  kind: NativeModelKind,
   capabilities?: AnthropicCatalogCapabilities | null,
   maxTokens?: number,
 ) {
@@ -51,7 +53,8 @@ export function nativeModelDefaults(
     }
   }
 
-  const profile = geminiModelProfile(modelId)
+  const profile = geminiModelProfile(modelId, kind)
+  const reasoning = profile.thinkingLevels.length > 0
   const codeExecution = profile.toolTypes.includes(GEMINI_CODE_EXECUTION_TOOL_TYPE)
   return {
     ...common,
@@ -62,13 +65,16 @@ export function nativeModelDefaults(
       file_input: profile.supportsDocuments,
       web_search: profile.toolTypes.some((type) => GEMINI_WEB_TOOL_TYPES.includes(type)),
       code_execution: codeExecution,
-      reasoning: true,
+      reasoning,
     },
     allowedEfforts: geminiReasoningEffortOptions(profile),
-    defaultEffort: geminiDefaultReasoningEffort(profile),
+    defaultEffort: reasoning ? geminiDefaultReasoningEffort(profile) : null,
     // 输出上限沿用上游默认，不在默认参数中暗设。
     defaultParams: {},
-    hardParams: createGeminiDefaultHardParams(profile.toolTypes),
+    hardParams:
+      kind === 'gemini_generate_content'
+        ? createGenerateContentDefaultHardParams(modelId, profile)
+        : createGeminiDefaultHardParams(profile.toolTypes),
     defaultCodeExecution: codeExecution,
   }
 }

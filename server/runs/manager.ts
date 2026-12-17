@@ -1,5 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { ModelParams } from '@shared/types/domain'
+import { isGeminiKind } from '@shared/util/providerProtocol'
 import type { RetryAuditSummary, RunRetrySummary } from '@shared/types/retry'
 import { isReasoningEnabled, requestedReasoningEffort } from '@shared/util/reasoning'
 import { db } from '../db/client'
@@ -37,7 +38,7 @@ class RunManager {
         ? runImageEngine
         : task.model.kind === 'anthropic'
           ? runAnthropicEngine
-          : task.model.kind === 'gemini'
+          : isGeminiKind(task.model.kind)
             ? runGeminiEngine
             : task.model.kind === 'chat'
               ? runChatEngine

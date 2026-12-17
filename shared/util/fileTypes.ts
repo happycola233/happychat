@@ -1,4 +1,5 @@
 import type { ModelKind } from '../types/domain'
+import { isNativeModelKind } from './providerProtocol'
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
@@ -201,7 +202,7 @@ function fileExtension(filename: string): string {
 
 /** 文件只能以 PDF 或纯文本映射为原生内容的协议；Office 文件须先转换为 PDF。 */
 export function requiresNativeDocumentFormat(modelKind: ModelKind | undefined): boolean {
-  return modelKind === 'anthropic' || modelKind === 'gemini'
+  return isNativeModelKind(modelKind)
 }
 
 /** Anthropic document block 与 Gemini document/text 内容只接受 PDF 或纯文本。 */

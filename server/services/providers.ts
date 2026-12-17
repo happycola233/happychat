@@ -1,6 +1,8 @@
 import { eq, sql } from 'drizzle-orm'
 import { EXCLUDED_MODEL_IDS } from '@shared/constants'
 import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
+import type { GeminiModelKind } from '@shared/types/domain'
+import type { NativeModelKind } from '@shared/util/providerProtocol'
 import type {
   ImportModelsResult,
   SyncModelsResult,
@@ -38,12 +40,12 @@ function sameProviderConnection(current: ProviderRow, fetchedFrom: ProviderRow):
 
 /** 按目录能力推断模型配置；同步与手动挑选共用同一组可见默认值。 */
 function inferredModelValues(
-  provider: ProviderRow,
+  api: 'openai' | NativeModelKind,
   upstreamModel: CatalogModel,
 ): typeof models.$inferInsert {
   const d = inferModelDefaults(
     upstreamModel.id,
-    provider.protocol,
+    api,
     upstreamModel.capabilities,
     upstreamModel.max_tokens,
   )
@@ -65,9 +67,15 @@ function inferredModelValues(
 }
 
 /** 目录模型入库：新建模型配置，并以该供应商作为它的唯一线路。 */
-function insertCatalogModel(tx: DbTransaction, provider: ProviderRow, upstreamModel: CatalogModel) {
+function insertCatalogModel(
+  tx: DbTransaction,
+  provider: ProviderRow,
+  upstreamModel: CatalogModel,
+  geminiKind?: GeminiModelKind,
+) {
+  const api = provider.protocol === 'gemini' ? (geminiKind ?? 'gemini') : provider.protocol
   const model = must(
-    tx.insert(models).values(inferredModelValues(provider, upstreamModel)).returning().get(),
+    tx.insert(models).values(inferredModelValues(api, upstreamModel)).returning().get(),
   )
   tx.insert(modelRoutes).values({ modelId: model.id, providerId: provider.id, sort: 100 }).run()
 }
@@ -87,7 +95,10 @@ function routedUpstreamIds(executor: Pick<DbTransaction, 'select'>, providerId: 
  * 拉取上游 /models，新模型按推断默认配置入库（已存在的不覆盖管理员配置）。
  * 供管理后台「同步模型」使用。
  */
-export async function syncProviderModels(provider: ProviderRow): Promise<SyncModelsResult> {
+export async function syncProviderModels(
+  provider: ProviderRow,
+  geminiKind?: GeminiModelKind,
+): Promise<SyncModelsResult> {
   const upstream = await providerClientFromRow(provider).listModels()
   return db.transaction(
     (tx) => {
@@ -111,7 +122,7 @@ export async function syncProviderModels(provider: ProviderRow): Promise<SyncMod
       for (const upstreamModel of upstream) {
         const isNew = !existingIds.has(upstreamModel.id)
         if (isNew) {
-          insertCatalogModel(tx, provider, upstreamModel)
+          insertCatalogModel(tx, provider, upstreamModel, geminiKind)
           existingIds.add(upstreamModel.id)
           added += 1
         }
@@ -142,6 +153,7 @@ export async function getProviderModelCatalog(
 export async function importProviderModels(
   provider: ProviderRow,
   modelIds: string[],
+  geminiKind?: GeminiModelKind,
 ): Promise<ImportModelsResult> {
   // 去重防止重复提交同一个 id 时一次插入多份。
   const uniqueIds = [...new Set(modelIds)]
@@ -159,7 +171,7 @@ export async function importProviderModels(
         throw new ProviderConnectionChangedError()
       }
       for (const modelId of uniqueIds) {
-        insertCatalogModel(tx, provider, catalogById.get(modelId) ?? { id: modelId })
+        insertCatalogModel(tx, provider, catalogById.get(modelId) ?? { id: modelId }, geminiKind)
       }
       return { added: uniqueIds.length }
     },

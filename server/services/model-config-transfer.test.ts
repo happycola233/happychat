@@ -37,6 +37,13 @@ beforeAll(async () => {
   await dbClient.db.insert(schema.providers).values([
     { id: 'p-openai', name: 'OpenAI 主', baseUrl: 'https://a.test/v1', apiKey: 'secret-a' },
     {
+      id: 'p-gemini',
+      name: 'Gemini',
+      baseUrl: 'https://g.test',
+      apiKey: 'secret-g',
+      protocol: 'gemini',
+    },
+    {
       id: 'p-claude',
       name: 'Claude',
       baseUrl: 'https://c.test',
@@ -131,6 +138,27 @@ describe('模型配置导入导出', () => {
       [10, null],
       [0, 'claude-sonnet-5-backup'],
     ])
+  })
+
+  it('导入 Gemini 时按指定接口预填高级参数，省略类型时沿用 Interactions', async () => {
+    const routes = [{ provider: 'p-gemini' }]
+    const applied = await transfer.importModelConfig(
+      doc([
+        { modelId: 'gemini-4-hydrogen', kind: 'gemini_generate_content', routes },
+        { modelId: 'gemini-4-neon', routes },
+      ]),
+      'apply',
+    )
+    expect(applied.applied).toBe(true)
+    const [hydrogen, neon] = applied.items.map((item) => storedModel(item.id!))
+    expect(hydrogen).toMatchObject({
+      kind: 'gemini_generate_content',
+      hardParams: { generationConfig: { thinkingConfig: { includeThoughts: true } } },
+    })
+    expect(neon).toMatchObject({
+      kind: 'gemini',
+      hardParams: { generation_config: { thinking_summaries: 'auto' } },
+    })
   })
 
   it('新建 GPT 时按协议预置参数，并保留显式配置和后续编辑', async () => {

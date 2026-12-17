@@ -192,6 +192,37 @@ describe('ModelsPage model actions', () => {
     expect(json.value).toBe('')
   })
 
+  it('Gemini 两种接口分别保留高级 JSON 草稿，切换型号只更新未编辑的模板', () => {
+    const { container, modelId, json, fill, selectProvider, efforts } = newModelEditor('gemini')
+    fill(modelId, 'gemini-4-hydrogen')
+    selectProvider()
+    const choose = (name: string) =>
+      act(() =>
+        Array.from(container.querySelectorAll('button'))
+          .find((b) => b.textContent === name)!
+          .click(),
+      )
+    const custom = {
+      generation_config: { thinking_summaries: 'none' },
+      tools: [{ type: 'function', name: 'demo' }],
+      store: false,
+    }
+    fill(json, JSON.stringify(custom))
+    choose('generateContent')
+    expect(JSON.parse(json.value)).toEqual({
+      generationConfig: { thinkingConfig: { includeThoughts: true } },
+      tools: [{ googleSearch: {} }, { urlContext: {} }, { codeExecution: {} }],
+    })
+    expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh'])
+    fill(modelId, 'gemini-nano-banana-3')
+    expect(JSON.parse(json.value).tools).toEqual([{ googleSearch: {} }])
+    fill(json, '')
+    choose('Interactions')
+    expect(JSON.parse(json.value)).toEqual(custom)
+    choose('generateContent')
+    expect(json.value).toBe('')
+  })
+
   it('手动新建时跟随 GPT 型号切换档位，保留编辑过的高级 JSON', () => {
     const { modelId, json, efforts, fill } = newModelEditor('openai')
 

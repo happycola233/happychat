@@ -12,6 +12,8 @@ const GEMINI_BLOCKED_CODES = [
   'image_prohibited_content',
   'image_recitation',
   'image_other',
+  'escalation',
+  'pup_limited_disabled',
 ]
 
 export function isGeminiBlockedCode(code: unknown): boolean {

@@ -20,6 +20,7 @@ import { must } from '../lib/assert'
 import { buildChatBody, buildChatMessages } from '../provider/chat'
 import { buildAnthropicBody, buildAnthropicMessages } from '../provider/anthropic'
 import { buildGeminiBody, buildGeminiInput } from '../provider/gemini'
+import { buildGenerateContentBody, buildGeminiContents } from '../provider/gemini-generate-content'
 import { buildInput, type ResolvedAttachment } from '../provider/context'
 import { buildImageBody, buildImageEditBody, buildResponseBody } from '../provider/params'
 import { promptCacheKeyForConversation } from '../provider/promptCache'
@@ -212,6 +213,12 @@ export function selectGeminiReplaySteps(
   const context = replayContextFromSameSource(args)
   if (context?.protocol !== 'gemini_interactions' || !Array.isArray(context.steps)) return undefined
   return context.steps.filter(isRecord)
+}
+
+export function selectGeminiReplayParts(args: ReplaySelectionArgs) {
+  const context = replayContextFromSameSource(args)
+  if (context?.protocol !== 'gemini_generate_content' || !Array.isArray(context.parts)) return
+  return context.parts.filter(isRecord)
 }
 
 /** 读取路径中引用的附件为内联 data URL（请求构建用）。 */
@@ -437,6 +444,10 @@ async function createAssistantAndRun(opts: {
           model.kind === 'gemini' && m.role === 'assistant'
             ? selectGeminiReplaySteps(replaySource)
             : undefined
+        const geminiParts =
+          model.kind === 'gemini_generate_content' && m.role === 'assistant'
+            ? selectGeminiReplayParts(replaySource)
+            : undefined
         return {
           role: m.role,
           content: m.content,
@@ -445,6 +456,7 @@ async function createAssistantAndRun(opts: {
           ...(reasoningItems ? { reasoningItems } : {}),
           ...(anthropicContent ? { anthropicContent } : {}),
           ...(geminiSteps ? { geminiSteps } : {}),
+          ...(geminiParts ? { geminiParts } : {}),
         }
       })
     // 始终读取模型当前提示词：管理员更新后，旧会话的下一次请求立即生效。
@@ -485,6 +497,15 @@ async function createAssistantAndRun(opts: {
           instructions: finalInstructions,
           userParams: effectiveUserParams,
           stream: true,
+        })
+      } else if (model.kind === 'gemini_generate_content') {
+        // generateContent 的线路型号由客户端写入 URL，不能再追加到请求体。
+        return buildGenerateContentBody({
+          model,
+          upstreamModelId: route.upstreamModelId,
+          contents: buildGeminiContents(pathMessages, attMap),
+          instructions: finalInstructions,
+          userParams: effectiveUserParams,
         })
       } else if (model.kind === 'gemini') {
         body = buildGeminiBody({

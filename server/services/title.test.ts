@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ModelPricing, QuotaRule } from '@shared/types/domain'
 import { costUsd } from '@shared/util/cost'
+import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
 
 let tmpDir: string
 let dbClient: typeof import('../db/client')
@@ -15,6 +16,7 @@ let UpstreamError: typeof import('../provider/errors').UpstreamError
 let fixtureSeq = 0
 
 const providerMocks = vi.hoisted(() => ({
+  generateContent: vi.fn(),
   createGeminiInteraction: vi.fn(),
   createAnthropicMessage: vi.fn(),
   createChat: vi.fn(),
@@ -24,6 +26,7 @@ const providerMocks = vi.hoisted(() => ({
 /** 标题调用只需要一个会返回文本与用量的假上游；其余协议共用同一批映射函数。 */
 vi.mock('../provider/client', () => ({
   providerClientFromRow: () => ({
+    generateContent: providerMocks.generateContent,
     createGeminiInteraction: providerMocks.createGeminiInteraction,
     createAnthropicMessage: providerMocks.createAnthropicMessage,
     createChat: providerMocks.createChat,
@@ -32,6 +35,7 @@ vi.mock('../provider/client', () => ({
 }))
 
 beforeEach(async () => {
+  providerMocks.generateContent.mockReset()
   providerMocks.createGeminiInteraction.mockReset()
   providerMocks.createAnthropicMessage.mockReset()
   providerMocks.createChat.mockReset()
@@ -80,7 +84,9 @@ afterAll(() => {
 const PRICING: ModelPricing = { input: 1_000_000, output: 1_000_000 }
 
 /** 用户 + 可用模型 + 一轮问答（会话尚无标题）。 */
-async function createFixture(kind: 'responses' | 'chat' | 'anthropic' | 'gemini' = 'responses') {
+async function createFixture(
+  kind: 'responses' | 'chat' | 'anthropic' | 'gemini' | 'gemini_generate_content' = 'responses',
+) {
   const n = fixtureSeq++
   const userId = `title-user-${n}`
   const providerId = `title-provider-${n}`
@@ -93,7 +99,7 @@ async function createFixture(kind: 'responses' | 'chat' | 'anthropic' | 'gemini'
     name: 'OpenAI',
     baseUrl: 'https://example.test/v1',
     apiKey: 'key',
-    protocol: kind === 'gemini' ? 'gemini' : 'openai',
+    protocol: providerProtocolOfModelKind(kind),
   })
   await dbClient.db.insert(schema.models).values({
     id: modelId,
@@ -683,6 +689,33 @@ describe('标题总结', () => {
       errorType: 'refusal',
       outcome: 'failed',
       terminalReason: 'refusal',
+    })
+  })
+
+  it('generateContent 标题只取可见文字，使用线路型号的最低档位并保留思考用量', async () => {
+    const { userId, conversationId, modelId } = await createFixture('gemini_generate_content')
+    await dbClient.db
+      .update(schema.modelRoutes)
+      .set({ upstreamModelId: 'gemini-3-flash-preview' })
+      .where(eq(schema.modelRoutes.modelId, modelId))
+    await appConfig.updateAppConfig({ titleModelId: modelId })
+    providerMocks.generateContent.mockResolvedValue({
+      candidates: [
+        {
+          content: { parts: [{ thought: true, text: '摘要' }, { text: '新标题' }] },
+          finishReason: 'STOP',
+        },
+      ],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2, thoughtsTokenCount: 3 },
+    })
+    await title.maybeGenerateTitle(conversationId)
+    expect(providerMocks.generateContent).toHaveBeenCalledWith('gemini-3-flash-preview', {
+      contents: [{ role: 'user', parts: [{ text: expect.any(String) }] }],
+      generationConfig: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+    })
+    expect(await readTitleResult(userId, conversationId)).toMatchObject({
+      title: '新标题',
+      usageLog: { success: true, kind: 'title', totalTokens: 15, outputTokens: 5 },
     })
   })
 

@@ -106,7 +106,11 @@ describe('modelProtocolMigration', () => {
     expect(migrateDefaultParamsFromAnthropic(edited, false)).toEqual({ max_output_tokens: 8192 })
   })
 
-  it('Gemini 协议固定使用 gemini 类型，离开时回到 Responses', () => {
+  it('Gemini 默认使用 Interactions，同协议保留 generateContent，离开时回到 Responses', () => {
+    expect(modelKindForProviderProtocol('gemini_generate_content', 'gemini')).toBe(
+      'gemini_generate_content',
+    )
+    expect(modelKindForProviderProtocol('gemini_generate_content', 'openai')).toBe('responses')
     expect(modelKindForProviderProtocol('responses', 'gemini')).toBe('gemini')
     expect(modelKindForProviderProtocol('anthropic', 'gemini')).toBe('gemini')
     expect(modelKindForProviderProtocol('gemini', 'openai')).toBe('responses')

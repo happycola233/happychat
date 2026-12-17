@@ -1,4 +1,5 @@
 import type { ModelCapabilities, ModelKind, ModelParams } from '../types/domain'
+import { isGeminiKind, isNativeModelKind } from './providerProtocol'
 
 /** 代码执行开关计算所需的模型片段。 */
 export interface CodeExecutionModelConfig {
@@ -8,9 +9,9 @@ export interface CodeExecutionModelConfig {
   defaultCodeExecution?: boolean | null
 }
 
-/** 服务端代码执行沙箱只接入 Anthropic Messages 与 Gemini Interactions 两种原生协议。 */
+/** 服务端代码执行沙箱只接入 Anthropic Messages 与 Gemini 原生协议。 */
 export function modelKindSupportsCodeExecution(kind: ModelKind | undefined): boolean {
-  return kind === 'anthropic' || kind === 'gemini'
+  return isNativeModelKind(kind)
 }
 
 /** 计算一次请求最终是否启用代码执行，前后端与会话恢复共用同一口径。 */
@@ -34,7 +35,7 @@ export function effectiveCodeExecutionEnabled(
  * execution」），请求带有文档时只能暂停代码执行；Anthropic 沙箱与文档可以同时使用。
  */
 export function codeExecutionConflictsWithDocuments(kind: ModelKind | undefined): boolean {
-  return kind === 'gemini'
+  return isGeminiKind(kind)
 }
 
 /** 纯文本文件以文本内容发送；PDF 及先转成 PDF 的 Office 文件都以文档内容发送。 */

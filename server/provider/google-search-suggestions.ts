@@ -40,7 +40,7 @@ function isSearchLink(value: string): boolean {
 }
 
 /** 兼容网关返回的 HTML 属于外部输入。保留原样式与图标，链接只能打开 Google 搜索。 */
-function widgetHtml(html: string): string | null {
+export function googleSearchWidget(html: string): string | null {
   const fragment = parseFragment(html)
   let hasLink = false
   function clean(parent: DefaultTreeAdapterTypes.ParentNode) {
@@ -75,7 +75,7 @@ export function googleSearchSuggestions(result: unknown): string[] {
   const widgets = new Set<string>()
   for (const part of result) {
     if (!isPlainObject(part) || typeof part.search_suggestions !== 'string') continue
-    const html = widgetHtml(part.search_suggestions)
+    const html = googleSearchWidget(part.search_suggestions)
     if (html) widgets.add(html)
   }
   return [...widgets]

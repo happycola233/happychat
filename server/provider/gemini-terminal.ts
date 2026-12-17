@@ -10,7 +10,7 @@ export interface GeminiTerminalOutcome {
   errorType: string | null
 }
 
-/** 归一 Interactions 的终态 status；requires_continuation 的续跑由流式引擎负责。 */
+/** 两种 Gemini 接口共用终态与结算规则，requires_continuation 由流式引擎负责。 */
 export function classifyGeminiTerminal(status: string | null | undefined): GeminiTerminalOutcome {
   switch (status) {
     case 'completed':
@@ -30,6 +30,10 @@ export function classifyGeminiTerminal(status: string | null | undefined): Gemin
 
 /** 流式 error 和 HTTP 200 的失败终态共用同一套错误码映射。 */
 const GEMINI_ERROR_STATUS: Record<string, number> = {
+  invalid_argument: 400,
+  unauthenticated: 401,
+  resource_exhausted: 429,
+  unavailable: 503,
   invalid_request: 400,
   failed_precondition: 400,
   parameter_unknown: 400,
@@ -60,14 +64,16 @@ export function geminiFailure(errors: unknown): UpstreamError {
   // 同一终态中可能同时包含数个诊断，策略拦截应优先于可重试的故障。
   const error = Array.isArray(errors) ? (errors.find(isGeminiBlockedError) ?? errors[0]) : errors
   const record = isPlainObject(error) ? error : {}
-  const code = upstreamCode(record.code) ?? 'stream_error'
-  const blocked = isGeminiBlockedError(error)
+  // generateContent 使用数字 code 和状态名，Interactions 直接将错误名写在 code 中。
+  const rawCode = upstreamCode(record.code)
+  const httpStatus = rawCode && /^[45]\d{2}$/.test(rawCode) ? Number(rawCode) : undefined
+  const code =
+    (httpStatus || !rawCode) && typeof record.status === 'string'
+      ? record.status.toLowerCase()
+      : (rawCode ?? 'stream_error')
+  const blocked = isGeminiBlockedCode(code)
   return new UpstreamError({
-    status: blocked
-      ? 400
-      : /^[45]\d{2}$/.test(code)
-        ? Number(code)
-        : (GEMINI_ERROR_STATUS[code] ?? 500),
+    status: blocked ? 400 : (httpStatus ?? GEMINI_ERROR_STATUS[code] ?? 500),
     type: blocked ? 'content_filter' : undefined,
     code,
     rawMessage: typeof record.message === 'string' ? record.message : 'Gemini 生成失败',

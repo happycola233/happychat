@@ -17,6 +17,8 @@ export interface PathMessage {
   anthropicContent?: Record<string, unknown>[]
   /** 来源门控通过后的 Gemini Interactions 模型侧原始 steps（含思考签名与工具调用）。 */
   geminiSteps?: Record<string, unknown>[]
+  /** 来源和协议均匹配的 generateContent 模型侧 parts。 */
+  geminiParts?: Record<string, unknown>[]
 }
 
 export interface ResolvedAttachment {

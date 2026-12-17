@@ -12,9 +12,15 @@ import {
 import { geminiModelProfile } from '@shared/util/gemini'
 import { nativeModelDefaults } from '@shared/util/nativeModelDefaults'
 import { gptModelProfile, openAITextModelDefaults } from '@shared/util/openai'
-import { providerProtocolOfModelKind } from '@shared/util/providerProtocol'
+import {
+  isGeminiKind,
+  isNativeModelKind,
+  providerProtocolOfModelKind,
+  type NativeModelKind,
+} from '@shared/util/providerProtocol'
 import type { AdminModelDTO } from '@shared/types/api'
 import type {
+  GeminiModelKind,
   ModelCapabilities,
   ModelIcon,
   ModelKind,
@@ -59,6 +65,7 @@ import { ModelEditorNavigation } from './ModelEditorNavigation'
 import { RequestPreview } from './RequestPreview'
 import { ModelUsageNoticeEditor } from './ModelUsageNoticeEditor'
 import { ModelPricingEditor } from './ModelPricingEditor'
+import { GeminiApiPicker } from './GeminiApiPicker'
 import { ModelRoutesEditor } from './ModelRoutesEditor'
 import { ImageDefaultParamsEditor } from './ImageDefaultParamsEditor'
 import {
@@ -92,6 +99,7 @@ const MODEL_INPUT_EXAMPLES: Record<ModelKind, { modelId: string; displayName: st
   chat: { modelId: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' },
   anthropic: { modelId: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
   gemini: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
+  gemini_generate_content: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
   image: { modelId: 'gpt-image-2.6-flare', displayName: 'GPT Image 2.6 Flare' },
 }
 
@@ -317,7 +325,7 @@ function ModelEditorForm({
   const autoFilledAnthropicMaxOutputTokensRef = useRef(false)
   // 编辑已有模型时，失焦前保留原 ID，以便区分自动模板和自定义内容。
   const lastAppliedNativeModelIdRef = useRef(
-    model?.kind === 'anthropic' || model?.kind === 'gemini' ? model.modelId.trim() : '',
+    model && isNativeModelKind(model.kind) ? model.modelId.trim() : '',
   )
   // 模型协议由线路的供应商决定；供应商列表加载前按已保存模型的类型推断。
   const routeProtocol = routesProtocol(routeDrafts, providers ?? [])
@@ -335,8 +343,8 @@ function ModelEditorForm({
   const reasoningLocked =
     kind === 'anthropic'
       ? !activeAnthropicProfile?.canDisableThinking
-      : kind === 'gemini'
-        ? !geminiModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.gemini.modelId)
+      : isGeminiKind(kind)
+        ? !geminiModelProfile(modelId.trim() || MODEL_INPUT_EXAMPLES.gemini.modelId, kind)
             .canDisableThinking
         : activeGptProfile && !activeGptProfile.efforts.includes('none')
 
@@ -353,7 +361,7 @@ function ModelEditorForm({
 
   // 新建时可能先填 ID 再选线路。随 ID 和类型同步更新，快捷键保存也能取得当前预设。
   const changeGptPreset = (nextId: string, nextKind: ModelKind) => {
-    if (nextKind === 'anthropic' || nextKind === 'gemini') return
+    if (isNativeModelKind(nextKind)) return
     const nextProfile = nextKind === 'image' ? undefined : gptModelProfile(nextId)
     if (!activeGptProfile && !nextProfile) return
     if (activeGptProfile === nextProfile && kind === nextKind) return
@@ -379,7 +387,7 @@ function ModelEditorForm({
     } else if (nextKind === 'responses') {
       setCaps((current) => ({ ...current, web_search: true }))
     }
-    if (kind === 'anthropic' || kind === 'gemini') setReplayProviderContext(false)
+    if (isNativeModelKind(kind)) setReplayProviderContext(false)
     // 只管理自动填入的摘要模板。管理员改过或主动清空的 JSON 保持原样。
     if (!hardParamsEditedRef.current) {
       setHardParamsText(
@@ -389,7 +397,7 @@ function ModelEditorForm({
   }
 
   const applyNativePreset = (
-    nextKind: 'anthropic' | 'gemini',
+    nextKind: NativeModelKind,
     targetId: string,
     switchingProtocol: boolean,
   ) => {
@@ -426,6 +434,29 @@ function ModelEditorForm({
     }
   }
 
+  // 两种 Gemini 接口复用能力、档位和线路。编辑过程中分别保留 JSON 草稿，来回比较时不覆盖手工修改。
+  const alternateGeminiTemplate = useRef<string | null>(null)
+  const changeGeminiApi = (nextKind: GeminiModelKind) => {
+    if (!isGeminiKind(kind) || nextKind === kind) return
+    const targetId = modelId.trim() || MODEL_INPUT_EXAMPLES[nextKind].modelId
+    const currentPreset = nativeModelDefaults(targetId, kind)
+    const preset = nativeModelDefaults(targetId, nextKind)
+    const alternate = alternateGeminiTemplate.current
+    // 两种接口的自定义字段和工具格式也不通用。未编辑的模板随型号重新生成。
+    alternateGeminiTemplate.current =
+      hardParamsEditedRef.current ||
+      hardParamsText.trim() !== JSON.stringify(currentPreset.hardParams, null, 2)
+        ? hardParamsText
+        : null
+    setHardParamsText(alternate ?? JSON.stringify(preset.hardParams, null, 2))
+    hardParamsEditedRef.current = alternate !== null
+    if (currentPreset.capabilities.reasoning !== preset.capabilities.reasoning) {
+      setCaps((current) => ({ ...preset.capabilities, artifacts: current.artifacts }))
+      applyEfforts(preset.allowedEfforts, preset.defaultEffort)
+    }
+    setKind(nextKind)
+  }
+
   const changeKind = (nextKind: ModelKind) => {
     if (kind === 'anthropic' && nextKind !== 'anthropic') {
       const removeAutoFilledMaxOutputTokens = autoFilledAnthropicMaxOutputTokensRef.current
@@ -436,7 +467,8 @@ function ModelEditorForm({
       setHardParamsText((current) => migrateHardParamsFromAnthropic(current, nextKind))
       resetManualEfforts()
     }
-    if (kind === 'gemini' && nextKind !== 'gemini') {
+    if (isGeminiKind(kind) && !isGeminiKind(nextKind)) {
+      alternateGeminiTemplate.current = null
       setHardParamsText(migrateHardParamsFromGemini)
       resetManualEfforts()
     }
@@ -446,8 +478,7 @@ function ModelEditorForm({
       setDefaultXSearch(false)
     }
     setKind(nextKind)
-    if (nextKind === 'anthropic' || nextKind === 'gemini')
-      applyNativePreset(nextKind, modelId, true)
+    if (isNativeModelKind(nextKind)) applyNativePreset(nextKind, modelId, true)
     else changeGptPreset(modelId, nextKind)
   }
 
@@ -515,7 +546,6 @@ function ModelEditorForm({
 
       const capabilities = normalizeModelCapabilitiesForKind(kind, {
         ...caps,
-        x_search: kind === 'anthropic' || kind === 'gemini' ? false : caps.x_search,
         image_generation: kind === 'image',
       })
       const shared = {
@@ -762,13 +792,13 @@ function ModelEditorForm({
                   onChange={(e) => {
                     const nextId = e.target.value
                     setModelId(nextId)
-                    if (kind === 'anthropic' || kind === 'gemini') {
+                    if (isNativeModelKind(kind)) {
                       // 新建时立即套用，焦点还在 ID 上用快捷键保存也能拿到正确预设。
                       if (isCreate) applyNativePreset(kind, nextId, false)
                     } else changeGptPreset(nextId, kind)
                   }}
                   onBlur={() => {
-                    if (!isCreate && (kind === 'anthropic' || kind === 'gemini')) {
+                    if (!isCreate && isNativeModelKind(kind)) {
                       applyNativePreset(kind, modelId, false)
                     }
                   }}
@@ -815,14 +845,14 @@ function ModelEditorForm({
               </div>
             )}
 
-            {selectedProviderProtocol === 'gemini' && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-3 dark:border-neutral-700 dark:bg-neutral-800/60">
-                <p className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
-                  Gemini Interactions API
-                </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  模型类型由线路供应商的协议自动确定，请求发送至{' '}
-                  <code className="font-mono">/v1beta/interactions</code>。
+            {selectedProviderProtocol === 'gemini' && isGeminiKind(kind) && (
+              <div className="space-y-2">
+                <GeminiApiPicker value={kind} onChange={changeGeminiApi} />
+                <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                  {kind === 'gemini'
+                    ? '对话与标题使用 Interactions API。'
+                    : '对话使用 streamGenerateContent，标题使用 generateContent。'}
+                  可在「高级」中查看和调整当前接口的请求参数。
                 </p>
               </div>
             )}
@@ -929,7 +959,7 @@ function ModelEditorForm({
               {EDITABLE_CAP_KEYS.filter(
                 (key) =>
                   !(kind === 'chat' && (key === 'web_search' || key === 'x_search')) &&
-                  !((kind === 'anthropic' || kind === 'gemini') && key === 'x_search') &&
+                  !(isNativeModelKind(kind) && key === 'x_search') &&
                   !(key === 'code_execution' && !modelKindSupportsCodeExecution(kind)),
               ).map((key) => (
                 <label key={key} className="flex items-center justify-between gap-3 text-sm">
@@ -952,14 +982,14 @@ function ModelEditorForm({
               />
             )}
 
-            {(kind === 'anthropic' ||
-              kind === 'gemini' ||
-              (kind === 'responses' && caps.reasoning)) && (
+            {(isNativeModelKind(kind) || (kind === 'responses' && caps.reasoning)) && (
               <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
                 <ToggleRow
                   label="回传提供商私有上下文"
                   description={
-                    kind === 'gemini' ? (
+                    kind === 'gemini_generate_content' ? (
+                      '开启后，服务端会保留模型返回的原始 parts，供后续对话沿用思考签名和工具结果。签名不会发送到浏览器或分享快照。切换接口后仅携带可见内容。'
+                    ) : kind === 'gemini' ? (
                       '开启后，服务端会私密保存并原样回传模型生成的全部 steps（含思考签名、搜索与代码执行记录）；这些内容不会发送到浏览器或分享快照。关闭后多轮对话只回传可见文字，思考与工具上下文不再延续。'
                     ) : kind === 'anthropic' ? (
                       <>
@@ -990,7 +1020,7 @@ function ModelEditorForm({
               <ToggleRow
                 label="默认开启代码执行"
                 description={
-                  kind === 'gemini'
+                  isGeminiKind(kind)
                     ? '模型可在上游沙箱中运行 Python 完成计算与数据处理，用户可在输入区随时开关。对话上下文包含 PDF 时，该次请求不启用代码执行，以保证文件可被读取。'
                     : '模型可在上游沙箱中运行代码、读写文件，并在代码里批量调用联网搜索与网页抓取；用户可在输入区随时开关。'
                 }
@@ -999,7 +1029,7 @@ function ModelEditorForm({
               />
             )}
 
-            {kind !== 'chat' && kind !== 'anthropic' && kind !== 'gemini' && caps.x_search && (
+            {kind !== 'chat' && !isNativeModelKind(kind) && caps.x_search && (
               <ToggleRow
                 label="默认开启 X 搜索"
                 description="xAI Grok 专有的 X（原 Twitter）站内检索工具，与联网搜索相互独立、可同时开启。"
@@ -1206,14 +1236,15 @@ function ModelEditorForm({
                     ? '例如 {"thinking":{"type":"adaptive"}}'
                     : kind === 'gemini'
                       ? '例如 {"generation_config":{"thinking_summaries":"auto"}}'
-                      : '例如 {"reasoning":{"summary":"auto"}}'
+                      : kind === 'gemini_generate_content'
+                        ? '例如 {"generationConfig":{"thinkingConfig":{"includeThoughts":true}}}'
+                        : '例如 {"reasoning":{"summary":"auto"}}'
                 }
                 spellCheck={false}
               />
             </Field>
-            <p className="text-xs leading-5 text-neutral-400">
-              会按「硬参数 &gt; 用户参数 &gt; 模型默认」深度合并进上游请求体，完全可控（如
-              summary、store、include 等）。留空表示无。
+            <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+              这里填写的参数会覆盖用户选择和模型默认值。留空则不额外指定参数。可在「请求预览」中查看合并结果。
             </p>
             {kind === 'anthropic' && (
               <div className="space-y-1 text-xs leading-5 text-neutral-400">
@@ -1257,6 +1288,20 @@ function ModelEditorForm({
                 ，模型可以在沙箱内批量检索并筛选网页。关闭代码执行或使用 Haiku 4.5
                 时，模型会直接调用搜索与网页抓取。Haiku 4.5 仍可单独运行代码。
               </p>
+            ) : kind === 'gemini_generate_content' ? (
+              <div className="space-y-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                <p>
+                  在 <code>generationConfig.thinkingConfig</code> 中开启{' '}
+                  <code>includeThoughts</code> 可实时查看模型返回的思考摘要。 思考档位使用{' '}
+                  <code>thinkingLevel</code>，预算型模型使用 <code>thinkingBudget</code>
+                  。手动指定其中一项会覆盖所选档位。
+                </p>
+                <p>
+                  联网开关控制 <code>googleSearch</code> 和 <code>urlContext</code>
+                  ，代码执行开关控制 <code>codeExecution</code>。 携带 PDF
+                  时暂停代码执行。删除工具模板后，打开开关也不会添加该工具。
+                </p>
+              </div>
             ) : kind === 'gemini' ? (
               <div className="space-y-1 text-xs leading-5 text-neutral-400">
                 <p>

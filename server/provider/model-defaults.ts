@@ -4,11 +4,11 @@ import type {
   ModelHardParams,
   ModelKind,
   ModelParams,
-  ProviderProtocol,
   ReasoningEffort,
   ReasoningEffortOption,
 } from '@shared/types/domain'
 import type { AnthropicCatalogCapabilities } from '@shared/util/anthropic'
+import type { NativeModelKind } from '@shared/util/providerProtocol'
 import { nativeModelDefaults } from '@shared/util/nativeModelDefaults'
 
 export interface InferredModelDefaults {
@@ -24,15 +24,15 @@ export interface InferredModelDefaults {
   replayProviderContext: boolean
 }
 
-/** 仅在新建时按供应商协议和模型 ID 推断配置，不覆盖已保存的模型。 */
+/** 原生接口按所选类型预填。OpenAI 兼容供应商按型号推断对话或生图类型。 */
 export function inferModelDefaults(
   modelId: string,
-  protocol: ProviderProtocol = 'openai',
+  api: 'openai' | NativeModelKind = 'openai',
   anthropicCapabilities?: AnthropicCatalogCapabilities | null,
   anthropicMaxTokens?: number,
 ): InferredModelDefaults {
-  if (protocol === 'anthropic' || protocol === 'gemini') {
-    return nativeModelDefaults(modelId, protocol, anthropicCapabilities, anthropicMaxTokens)
+  if (api !== 'openai') {
+    return nativeModelDefaults(modelId, api, anthropicCapabilities, anthropicMaxTokens)
   }
 
   if (openAIModelBaseId(modelId).includes('image')) {

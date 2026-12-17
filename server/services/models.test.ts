@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MODEL_DISPLAY_NAME_MAX_LENGTH, modelCreateSchema } from '@shared/schemas/model-config'
+import type { ModelKind, ProviderProtocol } from '@shared/types/domain'
 import { DEFAULT_MODEL_USAGE_NOTICE } from '@shared/schemas/user-notices'
 
 let tmpDir: string
@@ -63,8 +64,8 @@ async function storedRouting(modelId: string) {
 async function createFixture(
   options: {
     sort?: number
-    kind?: 'responses' | 'chat' | 'anthropic' | 'image'
-    protocol?: 'openai' | 'anthropic'
+    kind?: ModelKind
+    protocol?: ProviderProtocol
   } = {},
 ) {
   const n = fixtureSeq++
@@ -627,6 +628,36 @@ describe('model user access', () => {
     expect(copy.defaultEffort).toBe('medium')
     expect(copy.allowedEfforts).toEqual(first.allowedEfforts)
     expect(copy.hardParams).toEqual(first.hardParams)
+  })
+
+  it('Gemini 同步保留已有接口，挑选同一型号可添加另一种接口', async () => {
+    const { providerId } = await createFixture({ kind: 'gemini', protocol: 'gemini' })
+    const provider = dbClient.db
+      .select()
+      .from(schema.providers)
+      .where(eq(schema.providers.id, providerId))
+      .get()!
+    const modelId = 'gemini-4-hydrogen'
+    vi.stubGlobal('fetch', async () => Response.json({ models: [{ name: 'models/' + modelId }] }))
+
+    expect(
+      await providerServices.syncProviderModels(provider, 'gemini_generate_content'),
+    ).toMatchObject({ added: 1 })
+    expect(await providerServices.syncProviderModels(provider)).toMatchObject({ added: 0 })
+    await providerServices.importProviderModels(provider, [modelId])
+    const instances = dbClient.db
+      .select()
+      .from(schema.models)
+      .where(eq(schema.models.modelId, modelId))
+      .all()
+    expect(instances).toHaveLength(2)
+    expect(instances.find((m) => m.kind === 'gemini_generate_content')).toMatchObject({
+      hardParams: { generationConfig: { thinkingConfig: { includeThoughts: true } } },
+      defaultCodeExecution: true,
+    })
+    expect(instances.find((m) => m.kind === 'gemini')).toMatchObject({
+      hardParams: { generation_config: { thinking_summaries: 'auto' } },
+    })
   })
 
   it('does not import a catalog fetched from stale provider connection settings', async () => {

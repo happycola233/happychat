@@ -2,11 +2,18 @@ import type { RequestPreviewInput } from '@shared/schemas/request-preview'
 import type { RequestPreviewDTO } from '@shared/types/request-preview'
 import type { ImageOptions, ProviderProtocol } from '@shared/types/domain'
 import { PROMPT_VARIABLES, renderPromptTemplate } from '@shared/util/promptTemplate'
-import { joinAnthropicUrl, joinBaseUrl, joinGeminiUrl } from '@shared/util/url'
+import {
+  geminiGenerateContentPath,
+  joinAnthropicUrl,
+  joinBaseUrl,
+  joinGeminiUrl,
+} from '@shared/util/url'
+import { isGeminiKind, isNativeModelKind } from '@shared/util/providerProtocol'
 import { appendAppProtocols } from '../runs/appProtocols'
 import { buildAnthropicBody, buildAnthropicMessages } from './anthropic'
 import { buildChatBody, buildChatMessages } from './chat'
 import { buildGeminiBody, buildGeminiInput } from './gemini'
+import { buildGeminiContents, buildGenerateContentBody } from './gemini-generate-content'
 import { buildInput, type PathMessage, type ResolvedAttachment } from './context'
 import {
   buildImageBody,
@@ -30,7 +37,14 @@ const USER_PARAMETER_KEYS: Record<string, string> = {
   output_config: 'reasoning_effort',
   thinking: 'reasoning_effort',
 }
-const DYNAMIC_FIELDS = new Set(['input', 'messages', 'prompt', 'images', 'prompt_cache_key'])
+const DYNAMIC_FIELDS = new Set([
+  'input',
+  'contents',
+  'messages',
+  'prompt',
+  'images',
+  'prompt_cache_key',
+])
 
 /** 使用真实发送链路的构建器；动态上下文用明确占位符替代，绝不读取用户聊天或发起上游请求。 */
 export function buildRequestPreview(
@@ -110,6 +124,14 @@ export function buildRequestPreview(
       instructions,
       messages: buildAnthropicMessages(messages, attachments),
     })
+  } else if (model.kind === 'gemini_generate_content') {
+    path = geminiGenerateContentPath(input.route.upstreamModelId ?? model.modelId, true)
+    body = buildGenerateContentBody({
+      ...shared,
+      upstreamModelId: input.route.upstreamModelId,
+      instructions,
+      contents: buildGeminiContents(messages, attachments),
+    })
   } else if (model.kind === 'gemini') {
     path = '/interactions'
     body = buildGeminiBody({
@@ -134,9 +156,10 @@ export function buildRequestPreview(
     })
   }
   // 与实际发送一致：线路显式指定的上游模型 ID 覆盖 model 字段（包括高级 JSON 写入的值）。
-  if (input.route.upstreamModelId) body.model = input.route.upstreamModelId
-  // 三种文本客户端会在最终发送时强制 stream=true，高级 JSON 不会关闭 SSE。
-  if (model.kind !== 'image') body.stream = true
+  if (model.kind !== 'gemini_generate_content') {
+    if (input.route.upstreamModelId) body.model = input.route.upstreamModelId
+    if (model.kind !== 'image') body.stream = true
+  }
   const parameters = Object.keys(body).map((name) => {
     const hardValue = model.hardParams?.[name]
     const userKey =
@@ -170,10 +193,15 @@ export function buildRequestPreview(
       return {
         name,
         source: '工具开关 · 高级 JSON',
-        description:
-          model.kind === 'gemini' || model.kind === 'anthropic'
-            ? '联网和代码执行按当前开关启用，其他工具按高级 JSON 发送。'
-            : '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
+        description: isNativeModelKind(model.kind)
+          ? '联网和代码执行按当前开关启用，其他工具按高级 JSON 发送。'
+          : '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
+      }
+    if (name === 'generationConfig')
+      return {
+        name,
+        source: '模型默认 · 用户参数 · 高级 JSON',
+        description: '包含思考设置、采样参数和输出上限。高级 JSON 中的同名字段优先。',
       }
     if (hardValue !== undefined)
       return {
@@ -190,7 +218,12 @@ export function buildRequestPreview(
         source: '动态上下文',
         description: '实际发送时填入当前会话选中的消息、附件或会话标识。',
       }
-    if (name === 'instructions' || name === 'system' || name === 'system_instruction')
+    if (
+      name === 'instructions' ||
+      name === 'system' ||
+      name === 'system_instruction' ||
+      name === 'systemInstruction'
+    )
       return {
         name,
         source: '系统提示词 · 运行环境',
@@ -233,10 +266,12 @@ export function buildRequestPreview(
   ]
   // 同样展示被协议规则省略的已配置参数，避免管理员只看到缺失却不知道原因。
   const configuredParams = { ...model.defaultParams, ...input.userParams }
-  const samplingConfig =
-    model.kind === 'gemini' && isPlainObject(body.generation_config) ? body.generation_config : body
+  const config =
+    model.kind === 'gemini_generate_content' ? body.generationConfig : body.generation_config
+  const samplingConfig = isGeminiKind(model.kind) && isPlainObject(config) ? config : body
   for (const name of ['temperature', 'top_p'] as const) {
-    if (configuredParams[name] !== undefined && samplingConfig[name] === undefined) {
+    const field = model.kind === 'gemini_generate_content' && name === 'top_p' ? 'topP' : name
+    if (configuredParams[name] !== undefined && samplingConfig[field] === undefined) {
       parameters.push({
         name,
         source: '本次不发送',
@@ -265,10 +300,10 @@ export function buildRequestPreview(
   if (
     model.replayProviderContext &&
     input.includeHistory &&
-    ['responses', 'anthropic', 'gemini'].includes(model.kind)
+    (model.kind === 'responses' || isNativeModelKind(model.kind))
   )
     notes.push(
-      '已开启私有上下文回传：符合提供商、地址与模型匹配条件的加密推理、原始 assistant blocks 或模型 steps 会随历史一起发送，预览不含这些私有内容。',
+      '已开启私有上下文回传。供应商、地址、接口与上游模型一致时，加密推理或原始模型输出会随历史一起发送。预览不含这些私有内容。',
     )
   if (model.kind === 'anthropic')
     notes.push(
@@ -278,12 +313,16 @@ export function buildRequestPreview(
     notes.push(
       'Gemini 的思考档位和采样参数位于 generation_config 中。联网开关控制 Google 搜索和网址读取。代码执行可单独开启，请求包含 PDF 时自动暂停。',
     )
+  if (model.kind === 'gemini_generate_content')
+    notes.push(
+      '模型 ID 和流式选项位于请求网址中。联网开关控制 Google 搜索和网址读取，代码执行在请求包含 PDF 时自动暂停。',
+    )
   return {
     method: 'POST',
     url:
       model.kind === 'anthropic'
         ? joinAnthropicUrl(provider.baseUrl, '/v1/messages')
-        : model.kind === 'gemini'
+        : isGeminiKind(model.kind)
           ? joinGeminiUrl(provider.baseUrl, path)
           : joinBaseUrl(provider.baseUrl, path),
     headers: buildProviderHeaders(provider.protocol, provider.apiKey, provider.extraHeaders, true),

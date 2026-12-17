@@ -239,6 +239,9 @@ adminRoutes.post('/providers/:id/test', async (c) => {
 
 /** 同步模型：拉取上游 /models，新模型按推断默认配置入库（已存在的不覆盖管理员配置）。 */
 adminRoutes.post('/providers/:id/sync', async (c) => {
+  const kind = modelImportSchema.shape.geminiKind.safeParse(c.req.query('geminiKind'))
+  if (!kind.success)
+    return c.json({ error: { message: '请选择有效的 Gemini 接口', code: 'invalid_kind' } }, 400)
   const [p] = await db
     .select()
     .from(providers)
@@ -246,7 +249,7 @@ adminRoutes.post('/providers/:id/sync', async (c) => {
     .limit(1)
   if (!p) return c.json({ error: { message: '提供商不存在', code: 'not_found' } }, 404)
   try {
-    return c.json(await syncProviderModels(p))
+    return c.json(await syncProviderModels(p, kind.data))
   } catch (error) {
     if (!(error instanceof ProviderConnectionChangedError)) throw error
     return c.json({ error: { message: error.message, code: 'provider_connection_changed' } }, 409)
@@ -273,7 +276,8 @@ adminRoutes.post('/providers/:id/import-models', jsonValidator(modelImportSchema
     .limit(1)
   if (!p) return c.json({ error: { message: '提供商不存在', code: 'not_found' } }, 404)
   try {
-    return c.json(await importProviderModels(p, c.req.valid('json').modelIds))
+    const { modelIds, geminiKind } = c.req.valid('json')
+    return c.json(await importProviderModels(p, modelIds, geminiKind))
   } catch (error) {
     if (!(error instanceof ProviderConnectionChangedError)) throw error
     return c.json({ error: { message: error.message, code: 'provider_connection_changed' } }, 409)

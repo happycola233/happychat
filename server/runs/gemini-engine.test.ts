@@ -171,6 +171,233 @@ function savedMessage(id: string) {
 }
 
 describe('runGeminiEngine', () => {
+  it('generateContent 逐帧展示摘要、代码、图片与正文，跨帧搜索引用按 UTF-8 定位，空签名块只私有回放', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'gemini_generate_content'
+    const body = { contents: [{ role: 'user', parts: [{ text: '测试' }] }] }
+    const parts = [
+      { thought: true, text: '第一' },
+      { thought: true, text: '步' },
+      { text: '我来算一下。' },
+      {
+        executableCode: { language: 'PYTHON', code: 'print(2)' },
+        thoughtSignature: 'private-code',
+      },
+      { codeExecutionResult: { outcome: 'OUTCOME_OK', output: '2\n' } },
+      { inlineData: { mimeType: 'image/png', data: image.data } },
+      { text: '结果' },
+      { text: '😀二' },
+      { text: '', thoughtSignature: 'private-end' },
+    ]
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        sseResponse([
+          ...parts.map((part, index) => ({
+            candidates: [
+              {
+                content: { role: 'model', parts: [part] },
+                ...(index === 6
+                  ? {
+                      groundingMetadata: {
+                        groundingChunks: [
+                          {
+                            web: {
+                              uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/example',
+                              title: '来源',
+                            },
+                          },
+                        ],
+                        webSearchQueries: ['查询'],
+                      },
+                    }
+                  : {}),
+              },
+            ],
+            usageMetadata: { promptTokenCount: 12 },
+          })),
+          {
+            responseId: 'response-1',
+            candidates: [
+              {
+                finishReason: 'STOP',
+                groundingMetadata: {
+                  groundingChunks: [{ web: { uri: 'javascript:bad()' } }],
+                  groundingSupports: [
+                    { segment: { startIndex: 6, endIndex: 13 }, groundingChunkIndices: [0, 1] },
+                  ],
+                  searchEntryPoint: {
+                    renderedContent:
+                      '<a href="https://www.google.com/search?q=demo">查看</a><script>bad()</script>',
+                  },
+                },
+                urlContextMetadata: {
+                  urlMetadata: [
+                    {
+                      retrievedUrl: 'https://example.com/path',
+                      urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_PAYWALL',
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: {
+              cachedContentTokenCount: 3,
+              toolUsePromptTokenCount: 4,
+              candidatesTokenCount: 5,
+              thoughtsTokenCount: 7,
+            },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { location: 'https://source.example/a' } }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, { ...fixture, body })
+    // 同一网址同时出现在正文引用和检索记录中，只解析一次。
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1]![1]?.method).toBe('HEAD')
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(
+      'https://example.test/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse',
+    )
+    expect(JSON.parse(String(init?.body))).toEqual(body)
+    const saved = savedMessage(fixture.assistantMessage.id)
+    expect(saved).toMatchObject({
+      status: 'complete',
+      inputTokens: 16,
+      cachedTokens: 3,
+      outputTokens: 12,
+      reasoningTokens: 7,
+      content: [
+        { type: 'output_text', text: '结果😀二' },
+        { type: 'image_result', placement: { kind: 'code', codeIndex: 0 } },
+      ],
+      processSteps: [
+        { kind: 'reasoning', text: '第一步' },
+        { kind: 'commentary', text: '我来算一下。' },
+        { kind: 'code', execution: { language: 'python', code: 'print(2)', output: '2' } },
+        {
+          kind: 'search',
+          action: {
+            queries: ['查询'],
+            sources: [{ url: 'https://source.example/a' }],
+            googleSearchSuggestions: [expect.stringContaining('google.com/search')],
+          },
+        },
+        { kind: 'search', action: { type: 'open_page', error: 'paywall' } },
+      ],
+      annotations: [{ url: 'https://source.example/a', start_index: 2, end_index: 5 }],
+      providerReplayContext: { protocol: 'gemini_generate_content', parts },
+    })
+    const events = dbClient.db
+      .select()
+      .from(schema.runEvents)
+      .where(eq(schema.runEvents.runId, fixture.run.id))
+      .all()
+    expect(JSON.stringify(events)).not.toMatch(/private-|thoughtSignature|javascript:|<script>/)
+    expect(
+      events
+        .filter((e) => e.type === 'response.reasoning_summary_text.delta')
+        .map((e) => e.data.delta),
+    ).toEqual(['第一', '步'])
+    expect(
+      events.filter((e) => e.type === 'response.output_text.delta').map((e) => e.data.delta),
+    ).toEqual(['我来算一下。', '结果', '😀二'])
+    const { selectGeminiReplayParts, selectGeminiReplaySteps } = await import('./prepare')
+    const source = {
+      enabled: true,
+      context: saved.providerReplayContext,
+      providerId: fixture.provider.id,
+      providerBaseUrl: fixture.provider.baseUrl,
+      upstreamModelId: fixture.model.modelId,
+    }
+    expect(selectGeminiReplayParts(source)).toEqual(parts)
+    expect(selectGeminiReplayParts({ ...source, providerId: 'different' })).toBeUndefined()
+    expect(selectGeminiReplaySteps(source)).toBeUndefined()
+  })
+
+  it('generateContent 只在 CONTINUATION 时携带令牌续跑，MAX_TOKENS 保留已生成内容和分段用量', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'gemini_generate_content'
+    const body = { contents: [] }
+    const hop = (text: string, finishReason: string) =>
+      sseResponse([
+        {
+          candidates: [
+            { content: { parts: [{ text }] }, finishReason, continuationToken: 'private-hop' },
+          ],
+          usageMetadata: { promptTokenCount: 2, candidatesTokenCount: 1 },
+        },
+      ])
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(hop('前', 'CONTINUATION'))
+      .mockResolvedValueOnce(hop('后', 'MAX_TOKENS'))
+    vi.stubGlobal('fetch', fetchMock)
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, { ...fixture, body })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))).toEqual({
+      ...body,
+      continuationToken: 'private-hop',
+    })
+    expect(
+      dbClient.db.select().from(schema.runs).where(eq(schema.runs.id, fixture.run.id)).get(),
+    ).toMatchObject({
+      state: 'incomplete',
+      incompleteReason: 'max_output_tokens',
+    })
+    expect(savedMessage(fixture.assistantMessage.id)).toMatchObject({
+      inputTokens: 4,
+      outputTokens: 2,
+      content: [{ type: 'output_text', text: '前后' }],
+      providerReplayContext: { parts: [{ text: '前' }, { text: '后' }] },
+    })
+  })
+
+  it('generateContent 截断时读取末尾单独上报的用量，不回放尚未完成的代码调用', async () => {
+    const fixture = await createFixture()
+    fixture.model.kind = 'gemini_generate_content'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sseResponse([
+          {
+            candidates: [{ content: { parts: [{ thought: true, text: '计算中' }] } }],
+            usageMetadata: { promptTokenCount: 5 },
+          },
+          {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      executableCode: { language: 'PYTHON', code: 'print(' },
+                      thoughtSignature: 'private-code',
+                    },
+                  ],
+                },
+                finishReason: 'MAX_TOKENS',
+              },
+            ],
+          },
+          { usageMetadata: { candidatesTokenCount: 3, thoughtsTokenCount: 4 } },
+        ]),
+      ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, geminiEngine.runGeminiEngine, {
+      ...fixture,
+      body: { contents: [] },
+    })
+    expect(savedMessage(fixture.assistantMessage.id)).toMatchObject({
+      inputTokens: 5,
+      outputTokens: 7,
+      reasoningTokens: 4,
+      providerReplayContext: null,
+    })
+  })
+
   it('工具调用前的正文改归进展说明，工具步骤入过程轨，引用跳转链接还原为来源网址', async () => {
     const fixture = await createFixture()
     const redirect = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc'

@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ListPlus, Plus, PlugZap, RefreshCw, Search, Server } from 'lucide-react'
 import { clsx } from 'clsx'
 import type { ProviderDTO } from '@shared/types/api'
-import type { ProviderProtocol } from '@shared/types/domain'
+import type { GeminiModelKind, ProviderProtocol } from '@shared/types/domain'
+import { GeminiApiPicker } from './GeminiApiPicker'
 import * as adminApi from '../../api/admin'
 import { Button } from '../../components/ui/Button'
 import { cardSurface } from '../../components/ui/Card'
@@ -67,6 +68,8 @@ export default function ProvidersPage() {
   const [editing, setEditing] = useState<ProviderDTO | null>(null)
   const [creating, setCreating] = useState(false)
   const [picking, setPicking] = useState<ProviderDTO | null>(null)
+  const [syncingGemini, setSyncingGemini] = useState<ProviderDTO | null>(null)
+  const [syncKind, setSyncKind] = useState<GeminiModelKind>('gemini')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const [connectionResults, setConnectionResults] = useState<
@@ -102,8 +105,10 @@ export default function ProvidersPage() {
   })
 
   const sync = useMutation({
-    mutationFn: adminApi.syncModels,
+    mutationFn: ({ id, kind }: { id: string; kind?: GeminiModelKind }) =>
+      adminApi.syncModels(id, kind),
     onSuccess: (r) => {
+      setSyncingGemini(null)
       toast.success(`同步完成：新增 ${r.added} 个，共 ${r.total} 个`)
       qc.invalidateQueries({ queryKey: ['admin', 'models'] })
       invalidate()
@@ -124,7 +129,7 @@ export default function ProvidersPage() {
     <div className="mx-auto w-full max-w-6xl space-y-5">
       <PageHeader
         title="供应商"
-        description="配置 OpenAI 兼容、Anthropic Messages 或 Gemini Interactions 原生上游；可同步全部模型，或从目录中挑选添加。"
+        description="接入 OpenAI 兼容、Anthropic Messages 或 Gemini 原生服务。可同步全部模型，也可从目录中挑选添加。"
         actions={
           <Button onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" /> 添加供应商
@@ -284,8 +289,10 @@ export default function ProvidersPage() {
                 <Button
                   variant="secondary"
                   className="!px-3 !py-1.5 text-xs"
-                  loading={sync.isPending && sync.variables === p.id}
-                  onClick={() => sync.mutate(p.id)}
+                  loading={sync.isPending && sync.variables.id === p.id}
+                  onClick={() =>
+                    p.protocol === 'gemini' ? setSyncingGemini(p) : sync.mutate({ id: p.id })
+                  }
                   title="拉取上游目录，把所有未添加的模型一次性入库"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> 同步全部
@@ -340,6 +347,32 @@ export default function ProvidersPage() {
       )}
 
       {picking && <PickModelsModal provider={picking} onClose={() => setPicking(null)} />}
+      {syncingGemini && (
+        <Modal
+          open
+          size="form"
+          title={`同步全部 · ${syncingGemini.name}`}
+          onClose={() => setSyncingGemini(null)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setSyncingGemini(null)}>
+                取消
+              </Button>
+              <Button
+                loading={sync.isPending}
+                onClick={() => sync.mutate({ id: syncingGemini.id, kind: syncKind })}
+              >
+                同步全部
+              </Button>
+            </>
+          }
+        >
+          <GeminiApiPicker value={syncKind} onChange={setSyncKind} />
+          <p className="mt-3 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+            所选接口只用于新添加的模型。已有模型保留当前配置，同一型号需要两种接口时，可通过「挑选模型」再添加一次。
+          </p>
+        </Modal>
+      )}
     </div>
   )
 }
@@ -350,6 +383,7 @@ export default function ProvidersPage() {
  */
 function PickModelsModal({ provider, onClose }: { provider: ProviderDTO; onClose: () => void }) {
   const qc = useQueryClient()
+  const [geminiKind, setGeminiKind] = useState<GeminiModelKind>('gemini')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
@@ -386,7 +420,11 @@ function PickModelsModal({ provider, onClose }: { provider: ProviderDTO; onClose
   }
 
   const importModels = useMutation({
-    mutationFn: () => adminApi.importProviderModels(provider.id, { modelIds: [...selected] }),
+    mutationFn: () =>
+      adminApi.importProviderModels(provider.id, {
+        modelIds: [...selected],
+        ...(provider.protocol === 'gemini' ? { geminiKind } : {}),
+      }),
     onSuccess: (r) => {
       toast.success(`已添加 ${r.added} 个模型`)
       qc.invalidateQueries({ queryKey: ['admin', 'models'] })
@@ -419,6 +457,9 @@ function PickModelsModal({ provider, onClose }: { provider: ProviderDTO; onClose
       }
     >
       <div className="space-y-3">
+        {provider.protocol === 'gemini' && (
+          <GeminiApiPicker value={geminiKind} onChange={setGeminiKind} />
+        )}
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
@@ -603,7 +644,7 @@ function ProviderModal({
             options={[
               { value: 'openai', label: 'OpenAI 兼容' },
               { value: 'anthropic', label: 'Anthropic Messages 原生' },
-              { value: 'gemini', label: 'Gemini Interactions 原生' },
+              { value: 'gemini', label: 'Gemini 原生（Interactions / generateContent）' },
             ]}
           />
         </label>

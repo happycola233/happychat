@@ -30,6 +30,7 @@ const PROTOCOL_LABEL: Record<ModelKind, string> = {
   chat: 'Chat Completions',
   anthropic: 'Messages',
   gemini: 'Interactions',
+  gemini_generate_content: 'generateContent',
   image: 'Images',
 }
 export function ModelListHeader() {

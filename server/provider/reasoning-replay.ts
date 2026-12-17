@@ -31,7 +31,16 @@ export interface GeminiReplayContextV1 {
   steps: Record<string, unknown>[]
 }
 
+/** generateContent 原始 parts，签名必须留在各自的 part 上，不能与 Interactions 混用。 */
+export interface GenerateContentReplayContextV1 {
+  version: 1
+  protocol: 'gemini_generate_content'
+  source: ReasoningReplayContextV1['source']
+  parts: Record<string, unknown>[]
+}
+
 export type ProviderReplayContext =
   | ReasoningReplayContextV1
   | AnthropicReplayContextV1
   | GeminiReplayContextV1
+  | GenerateContentReplayContextV1

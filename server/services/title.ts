@@ -17,6 +17,8 @@ import { classifyAnthropicTerminal } from '../provider/anthropic-terminal'
 import { buildChatBody, mapChatUsage } from '../provider/chat'
 import { geminiOutputText, mapGeminiUsage, type GeminiUsage } from '../provider/gemini'
 import { classifyGeminiTerminal, geminiFailure } from '../provider/gemini-terminal'
+import { generateContentThinking } from '../provider/gemini-generate-content'
+import { GenerateContentStreamAccumulator } from '../provider/gemini-generate-stream'
 import type { ChatChunk } from '../provider/chat'
 import { classifyChatTerminal } from '../provider/chat-terminal'
 import { providerClientFromRow } from '../provider/client'
@@ -158,6 +160,34 @@ async function callTitleModel(
         .join(''),
       usage: mapAnthropicUsage(resp.usage),
       ...titleTerminalResult(classifyAnthropicTerminal(resp.stop_reason)),
+    }
+  }
+  if (m.kind === 'gemini_generate_content') {
+    const profile = geminiModelProfile(target.upstreamModelId, m.kind)
+    const effort = profile.canDisableThinking ? null : profile.thinkingLevels[0]
+    const data = (await client.generateContent(target.upstreamModelId, {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      ...(effort
+        ? {
+            generationConfig: {
+              thinkingConfig: generateContentThinking(target.upstreamModelId, effort),
+            },
+          }
+        : {}),
+    })) as Record<string, unknown>
+    // 非流式响应与流式单帧同构，标题只取可见文字。失败也保留实际用量。
+    const response = new GenerateContentStreamAccumulator()
+    try {
+      const effects = response.accept({ type: 'message', data })
+      response.finish()
+      return {
+        text: effects.map((effect) => (effect.type === 'text' ? effect.delta : '')).join(''),
+        usage: response.messageUsage,
+        ...titleTerminalResult(classifyGeminiTerminal(response.status)),
+      }
+    } catch (error) {
+      if (!(error instanceof UpstreamError)) throw error
+      return { ...failedTitleResult(error), usage: response.messageUsage }
     }
   }
   if (m.kind === 'gemini') {

@@ -1,14 +1,24 @@
 import { DEFAULT_REASONING_EFFORT_OPTIONS } from '../constants'
-import type { ModelHardParams, ReasoningEffort, ReasoningEffortOption } from '../types/domain'
+import type {
+  GeminiModelKind,
+  ModelHardParams,
+  ReasoningEffort,
+  ReasoningEffortOption,
+} from '../types/domain'
 import { matchesModel, modelIdLeaf } from './modelId'
 
 /** 由联网开关整体启停的服务端工具。 */
 export const GEMINI_WEB_TOOL_TYPES: readonly string[] = ['google_search', 'url_context']
 export const GEMINI_CODE_EXECUTION_TOOL_TYPE = 'code_execution'
 const DEFAULT_TOOLS = [...GEMINI_WEB_TOOL_TYPES, GEMINI_CODE_EXECUTION_TOOL_TYPE]
+export const GENERATE_CONTENT_TOOLS: Record<string, string> = {
+  google_search: 'googleSearch',
+  url_context: 'urlContext',
+  code_execution: 'codeExecution',
+}
 
 /**
- * Gemini Interactions API 的型号档案：thinking_level 可选档位与默认档位。
+ * 两种 Gemini API 共用型号档案，协议差异在各自的请求构建器中处理。
  * https://aistudio.google.com/docs/thinking#controlling-thinking（2026-12-12 核对）。
  * 专用型号按各自的模型页配置工具和文档输入。
  */
@@ -64,9 +74,25 @@ const ROUTED_MODELS = new Map([
   ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
 ])
 
-export function geminiModelProfile(modelId: string): GeminiModelProfile {
+export function geminiModelProfile(
+  modelId: string,
+  kind: GeminiModelKind = 'gemini',
+): GeminiModelProfile {
   const leaf = modelIdLeaf(modelId)
   const id = ROUTED_MODELS.get(leaf) ?? leaf
+  // 仍在网关上提供的早期型号不接受 thinkingConfig。
+  if (
+    kind === 'gemini_generate_content' &&
+    /^gemini-(?:1\.\d|2\.0|2\.5-flash-image)(?:-|$)/.test(id)
+  ) {
+    return {
+      thinkingLevels: [],
+      defaultThinkingLevel: null,
+      canDisableThinking: true,
+      toolTypes: matchesModel(id, 'gemini-2.0-flash') ? ['google_search', 'code_execution'] : [],
+      supportsDocuments: !id.includes('image'),
+    }
+  }
   const [, thinkingLevels, defaultThinkingLevel, overrides] = KNOWN_PROFILES.find(([baseId]) =>
     matchesModel(id, baseId),
   ) ?? [id, STANDARD_LEVELS, 'high']
@@ -81,6 +107,7 @@ export function geminiModelProfile(modelId: string): GeminiModelProfile {
 }
 
 export function geminiReasoningEffortOptions(profile: GeminiModelProfile): ReasoningEffortOption[] {
+  if (!profile.thinkingLevels.length) return []
   const descriptionOf = (value: string) =>
     value === 'minimal'
       ? '极低'
@@ -103,4 +130,26 @@ export function createGeminiDefaultHardParams(
     generation_config: { thinking_summaries: 'auto' },
     ...(toolTypes.length ? { tools: toolTypes.map((type) => ({ type })) } : {}),
   }
+}
+
+export function createGenerateContentDefaultHardParams(
+  modelId: string,
+  profile = geminiModelProfile(modelId, 'gemini_generate_content'),
+): ModelHardParams {
+  const generationConfig: Record<string, unknown> = {}
+  if (profile.thinkingLevels.length) generationConfig.thinkingConfig = { includeThoughts: true }
+  if (/^gemini-(?:nano-banana-|.*-image(?:-|$))/.test(modelIdLeaf(modelId))) {
+    generationConfig.responseModalities = ['TEXT', 'IMAGE']
+  }
+  const tools = profile.toolTypes.map((type) => ({ [GENERATE_CONTENT_TOOLS[type]!]: {} }))
+  return {
+    ...(Object.keys(generationConfig).length ? { generationConfig } : {}),
+    ...(tools.length ? { tools } : {}),
+  }
+}
+
+/** 仅老版预算模型使用数值。两个已经自动转发到 3.x 的官方别名沿用目标档位。 */
+export function geminiThinkingUsesBudget(modelId: string): boolean {
+  const id = modelIdLeaf(modelId)
+  return !ROUTED_MODELS.has(id) && /^(?:gemini-2\.5-|gemini-robotics-er-1\.)/.test(id)
 }
