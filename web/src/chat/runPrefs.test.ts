@@ -83,22 +83,25 @@ describe('getConversationRunPrefs', () => {
     ).toEqual({ reasoning_effort: 'high' })
   })
 
-  it('restores code execution only for native protocols that enable the sandbox', () => {
-    const gemini: ModelDTO = {
-      ...baseModel,
-      kind: 'gemini',
-      capabilities: { ...baseModel.capabilities, code_execution: true },
-      defaultCodeExecution: true,
-    }
-    expect(getConversationRunPrefs(gemini, {})).toMatchObject({ code_execution: true })
-    expect(getConversationRunPrefs(gemini, { code_execution: false })).toMatchObject({
-      code_execution: false,
-    })
-    expect(
-      getConversationRunPrefs(
-        { ...gemini, kind: 'responses' },
-        { code_execution: true, reasoning_effort: 'high' },
-      ),
-    ).not.toHaveProperty('code_execution')
-  })
+  it.each(['responses', 'anthropic', 'gemini', 'gemini_generate_content'] as const)(
+    'restores code execution for %s when enabled',
+    (kind) => {
+      const model: ModelDTO = {
+        ...baseModel,
+        kind,
+        capabilities: { ...baseModel.capabilities, code_execution: true },
+        defaultCodeExecution: true,
+      }
+      expect(getConversationRunPrefs(model, {})).toMatchObject({ code_execution: true })
+      expect(getConversationRunPrefs(model, { code_execution: false })).toMatchObject({
+        code_execution: false,
+      })
+      expect(
+        getConversationRunPrefs(
+          { ...model, kind: 'chat' },
+          { code_execution: true, reasoning_effort: 'high' },
+        ),
+      ).not.toHaveProperty('code_execution')
+    },
+  )
 })

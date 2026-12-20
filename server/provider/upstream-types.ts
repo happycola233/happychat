@@ -43,6 +43,9 @@ export interface UpstreamOutputItem {
   arguments?: unknown
   input?: unknown
   name?: string
+  /** code_interpreter_call 的代码与日志、图片。代码生成中或网关未回传时可为 null。 */
+  code?: string | null
+  outputs?: unknown[] | null
   /** reasoning item 的不透明加密上下文；仅服务端持久化与下一轮重放使用。 */
   encrypted_content?: string | null
   /** image_generation_call 结果（base64） */

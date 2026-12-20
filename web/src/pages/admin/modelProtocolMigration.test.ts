@@ -35,7 +35,12 @@ describe('modelProtocolMigration', () => {
       migrateHardParamsToAnthropic(
         JSON.stringify({
           max_output_tokens: 2048,
-          tools: [existingSearchTool, customTool, { type: 'x_search' }],
+          tools: [
+            existingSearchTool,
+            customTool,
+            { type: 'x_search' },
+            { type: 'code_interpreter' },
+          ],
           custom_gateway_field: true,
         }),
         createAnthropicDefaultHardParams('claude-sonnet-5'),
@@ -131,6 +136,7 @@ describe('modelProtocolMigration', () => {
             { type: 'web_search_20260318', name: 'web_search' },
             { type: 'code_execution_20260521', name: 'code_execution' },
             { type: 'web_search' },
+            { type: 'code_interpreter' },
             { type: 'url_context' },
             custom,
           ],

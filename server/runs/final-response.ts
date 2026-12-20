@@ -1,12 +1,5 @@
-import type {
-  AssistantPhase,
-  ContentPart,
-  MessageUsage,
-  ProcessStep,
-  SearchAction,
-  UrlCitation,
-} from '@shared/types/domain'
-import { parseResponse } from '../provider/normalize'
+import type { ContentPart, MessageUsage, ProcessStep, UrlCitation } from '@shared/types/domain'
+import { parseResponse, type ParseResponseOptions } from '../provider/normalize'
 import type { UpstreamResponse } from '../provider/upstream-types'
 
 export interface StreamedResponseSnapshot {
@@ -18,7 +11,7 @@ export interface StreamedResponseSnapshot {
   upstreamResponseId: string | null
 }
 
-export interface FinalResponseReconcileOptions {
+export interface FinalResponseReconcileOptions extends ParseResponseOptions {
   /** 拒绝或失败终态可能只剩拒绝说明，不能覆盖已经展示的部分回答。 */
   failed?: boolean
   /**
@@ -26,9 +19,6 @@ export interface FinalResponseReconcileOptions {
    * 错误压扁成单条 message，此时不能让残缺拓扑覆盖已验证的流式过程轨。
    */
   observedOutputItemIds?: readonly string[]
-  /** added/done 已明确给出的字段可补齐终态 item 的兼容性缺失，但绝不凭空创造。 */
-  messagePhaseByItemId?: ReadonlyMap<string, AssistantPhase>
-  searchActionByItemId?: ReadonlyMap<string, SearchAction>
 }
 
 function hasCompleteOutputTopology(

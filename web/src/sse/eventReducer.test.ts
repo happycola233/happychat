@@ -920,6 +920,45 @@ describe('search call tracking', () => {
     expect(refusal.imageGenerations).toEqual(streamed.imageGenerations)
   })
 
+  it('分调用拼接 Python 代码，定稿时替换片段，不提前开始正文', () => {
+    const delta = (id: string, text: string) =>
+      event('response.code_interpreter_call_code.delta', { item_id: id, delta: text })
+    const live = reduceEvents(initialLive(), [
+      event('response.output_item.added', {
+        item: { type: 'code_execution_call', id: 'a', execution: { code: '', language: 'python' } },
+      }),
+      delta('a', 'pr'),
+      delta('a', 'int('),
+      delta('b', '1/0'),
+      delta('a', '42)'),
+    ])
+    expect(live.processSteps).toMatchObject([
+      {
+        kind: 'code',
+        id: 'a',
+        status: 'running',
+        execution: { language: 'python', code: 'print(42)' },
+      },
+      { kind: 'code', id: 'b', status: 'running', execution: { code: '1/0' } },
+    ])
+    expect(live.answerStarted).toBe(false)
+    expect(live.text).toBe('')
+    const done = reduceEvent(
+      live,
+      event('response.output_item.done', {
+        item: {
+          type: 'code_execution_call',
+          id: 'a',
+          execution: { language: 'python', code: 'print(42)\n', output: '42' },
+        },
+      }),
+    )
+    expect(done.processSteps).toMatchObject([
+      { id: 'a', status: 'completed', execution: { code: 'print(42)\n', output: '42' } },
+      { id: 'b', status: 'running' },
+    ])
+  })
+
   it('tracks code execution items from start to completion and settles them on run.done', () => {
     const codeItem = (status: string, execution: Record<string, unknown>) => ({
       output_index: 0,

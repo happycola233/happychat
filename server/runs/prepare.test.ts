@@ -1961,7 +1961,18 @@ describe('prepareRun 线路计划', () => {
 
   it('生图额度用尽时保留文字对话，但去掉 Responses 生图工具', async () => {
     const { userId, modelId } = await createRunnableModel({
-      hardParams: { tools: [{ type: 'image_generation' }, { type: 'code_interpreter' }] },
+      capabilities: {
+        vision: false,
+        file_input: false,
+        web_search: false,
+        x_search: false,
+        code_execution: true,
+        image_generation: false,
+        reasoning: false,
+        artifacts: false,
+      },
+      defaultCodeExecution: true,
+      hardParams: { tools: [{ type: 'image_generation' }] },
     })
     const appConfig = await import('../services/appConfig')
     await appConfig.updateAppConfig({ quotaEnabled: true })
@@ -1984,8 +1995,8 @@ describe('prepareRun 线路计划', () => {
     await dbClient.db.insert(schema.userQuotas).values({ userId, policyId })
     const before = assertPrepared(await prepare.prepareRun({ userId, modelId, text: 'draw' }))
     expect(primaryBody(before).tools).toEqual([
+      { type: 'code_interpreter', container: { type: 'auto' } },
       { type: 'image_generation' },
-      { type: 'code_interpreter' },
     ])
 
     await dbClient.db.insert(schema.usageLogs).values({
@@ -1995,7 +2006,9 @@ describe('prepareRun 线路计划', () => {
       generatedImageCount: 1,
     })
     const after = assertPrepared(await prepare.prepareRun({ userId, modelId, text: 'draw again' }))
-    expect(primaryBody(after).tools).toEqual([{ type: 'code_interpreter' }])
+    expect(primaryBody(after).tools).toEqual([
+      { type: 'code_interpreter', container: { type: 'auto' } },
+    ])
     await appConfig.updateAppConfig({ quotaEnabled: false })
   })
 })

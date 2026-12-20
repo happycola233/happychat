@@ -6,6 +6,21 @@ type SearchStep = Extract<ProcessStep, { kind: 'search' }>
 type CodeStep = Extract<ProcessStep, { kind: 'code' }>
 type Tracked<Step> = { step: Step; outputIndex: number }
 
+/** 三种协议共用代码快照事件，只有执行结束才把过程行标为完成。 */
+export function emitCodeItem(
+  persistEmit: RunAttemptRuntime['persistEmit'],
+  call: { id: string; outputIndex: number | null; execution: CodeExecution; done: boolean },
+  observedAt?: Date,
+): void {
+  const { id, outputIndex, execution, done } = call
+  const status = done ? 'completed' : 'in_progress'
+  persistEmit(
+    done ? 'response.output_item.done' : 'response.output_item.added',
+    { output_index: outputIndex, item: { type: 'code_execution_call', id, status, execution } },
+    observedAt,
+  )
+}
+
 /**
  * 原生协议（Anthropic / Gemini）服务端工具在过程轨中的生命周期：搜索、读取网页与代码执行
  * 按真实发生顺序写入 processSteps，并以 Responses 形状的 output_item 事件实时下发。
@@ -59,20 +74,20 @@ export class ToolStepTracker {
         return
       }
       case 'code_start':
-      case 'code_update': {
-        const entry =
-          this.codeSteps.get(effect.id) ??
-          this.track(this.codeSteps, effect.id, { kind: 'code', execution: effect.execution })
-        entry.step.execution = { ...entry.step.execution, ...effect.execution }
-        this.emitCodeItem('response.output_item.added', effect.id, entry, 'in_progress')
-        return
-      }
+      case 'code_update':
       case 'code_done': {
         const entry =
           this.codeSteps.get(effect.id) ??
           this.track(this.codeSteps, effect.id, { kind: 'code', execution: { code: '' } })
-        entry.step.execution = { ...entry.step.execution, ...effect.patch }
-        this.emitCodeItem('response.output_item.done', effect.id, entry, 'completed')
+        const done = effect.type === 'code_done'
+        const patch = done ? effect.patch : effect.execution
+        entry.step.execution = { ...entry.step.execution, ...patch }
+        emitCodeItem(this.persistEmit, {
+          id: effect.id,
+          outputIndex: entry.outputIndex,
+          execution: entry.step.execution,
+          done,
+        })
         return
       }
     }
@@ -117,19 +132,6 @@ export class ToolStepTracker {
     this.persistEmit(type, {
       output_index: entry.outputIndex,
       item: { type: 'web_search_call', id, status, ...(pendingBareSearch ? {} : { action }) },
-    })
-  }
-
-  private emitCodeItem(
-    type: string,
-    id: string,
-    entry: Tracked<CodeStep>,
-    status: 'in_progress' | 'completed',
-  ): void {
-    const execution: CodeExecution = entry.step.execution
-    this.persistEmit(type, {
-      output_index: entry.outputIndex,
-      item: { type: 'code_execution_call', id, status, execution },
     })
   }
 }

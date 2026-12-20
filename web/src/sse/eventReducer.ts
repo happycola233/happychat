@@ -176,20 +176,13 @@ export const initialLive = (
 })
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
-const APPEND_DELTA_TYPES = new Set([
-  'response.output_text.delta',
-  'response.reasoning_summary_text.delta',
-  'response.reasoning_text.delta',
-])
 
 function compactAppendEvents(events: WireEvent[]): WireEvent[] {
   const compacted: WireEvent[] = []
   let previousKey: string | null = null
 
   for (const ev of events) {
-    const eventKey = APPEND_DELTA_TYPES.has(ev.type)
-      ? responseDeltaIdentityKey(ev.type, ev.data)
-      : null
+    const eventKey = responseDeltaIdentityKey(ev.type, ev.data)
     const previous = compacted.at(-1)
     if (eventKey && previous && previousKey === eventKey) {
       // 合并 delta 仍保留首帧的观测时间，计时不能受批处理时机影响。
@@ -282,20 +275,25 @@ function isCodeExecutionShape(value: unknown): value is CodeExecution {
   )
 }
 
-/** 代码执行以 Responses 形状的 code_execution_call output item 下发，done 即完成。 */
+/** 代码快照替换已有内容，OpenAI 的 Python 增量只追加到对应的调用。 */
 function reduceCodeItemEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
   const item = ev.data.item as Record<string, unknown> | undefined
-  if (item?.type !== 'code_execution_call' || !isCodeExecutionShape(item.execution)) return s
-  const id = str(item.id)
-  const completed = ev.type === 'response.output_item.done' || item.status === 'completed'
+  const isDelta = ev.type === 'response.code_interpreter_call_code.delta'
+  const id = isDelta ? str(ev.data.item_id) : str(item?.id)
+  if (!isDelta && item?.type !== 'code_execution_call') return s
+  const completed = ev.type === 'response.output_item.done' || item?.status === 'completed'
   const index = s.processSteps.findIndex((step) => step.kind === 'code' && step.id === id)
   const existing = index >= 0 ? (s.processSteps[index] as LiveCodeStep) : null
+  const execution = isDelta
+    ? { language: 'python', code: (existing?.execution.code ?? '') + str(ev.data.delta) }
+    : item?.execution
+  if (!isCodeExecutionShape(execution)) return s
   const next: LiveCodeStep = {
     kind: 'code',
     id: id || `code-${s.processSteps.length}`,
     // completed 不允许回退（防御事件乱序与续传重放）。
     status: completed || existing?.status === 'completed' ? 'completed' : 'running',
-    execution: item.execution,
+    execution,
   }
   const processSteps = s.processSteps.slice()
   if (existing) processSteps[index] = next
@@ -626,6 +624,8 @@ export function reduceEvent(s: LiveMessage, ev: WireEvent): LiveMessage {
     }
     case 'response.output_item.done':
       return reduceCodeItemEvent(reduceSearchItemEvent(s, ev), ev)
+    case 'response.code_interpreter_call_code.delta':
+      return reduceCodeItemEvent(s, ev)
     // x_search 没有专用 lifecycle 事件，参数由 custom_tool_call_input 单独下发。
     case 'response.custom_tool_call_input.done':
       return reduceXSearchInputEvent(s, ev)

@@ -7,6 +7,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// 容器文件没有本站下载地址。引用在 annotation、content_part 和 message 中会重复出现。
+function isContainerCitation(value: unknown): boolean {
+  return isRecord(value) && value.type === 'container_file_citation'
+}
+
+function sanitizeContentPart(part: unknown): unknown {
+  if (!isRecord(part) || !Array.isArray(part.annotations)) return part
+  if (!part.annotations.some(isContainerCitation)) return part
+  return { ...part, annotations: part.annotations.filter((a) => !isContainerCitation(a)) }
+}
+
 /**
  * 移除只能留在服务端的上游大字段。
  *
@@ -18,6 +29,16 @@ function sanitizeOutputItem(item: unknown): unknown {
 
   if (item.type === 'image_generation_call' && typeof item.result === 'string') {
     return { ...item, result: null, result_omitted: true }
+  }
+
+  if (item.type === 'code_interpreter_call') {
+    // 代码和日志已进入过程轨，图片通过附件下发。终态不再携带容器标识和原始 outputs。
+    return { type: item.type, id: item.id, status: item.status }
+  }
+  if (item.type === 'message' && Array.isArray(item.content)) {
+    const original = item.content
+    const content = original.map(sanitizeContentPart)
+    if (content.some((part, index) => part !== original[index])) return { ...item, content }
   }
 
   if (item.type === 'reasoning' && typeof item.encrypted_content === 'string') {
@@ -34,6 +55,13 @@ function sanitizeOutputItem(item: unknown): unknown {
 function sanitizeResponse(response: unknown, sensitiveValues: readonly string[]): unknown {
   if (!isRecord(response)) return response
   let changed = false
+  const tools = Array.isArray(response.tools)
+    ? response.tools.map((tool) => {
+        if (!isRecord(tool) || tool.type !== 'code_interpreter') return tool
+        changed = true
+        return { type: tool.type }
+      })
+    : response.tools
   const output = Array.isArray(response.output)
     ? response.output.map((item) => {
         const sanitized = sanitizeOutputItem(item)
@@ -51,7 +79,7 @@ function sanitizeResponse(response: unknown, sensitiveValues: readonly string[])
     }
   }
 
-  return changed ? { ...response, output, error } : response
+  return changed ? { ...response, output, error, ...(tools ? { tools } : {}) } : response
 }
 
 /**
@@ -72,8 +100,17 @@ export function sanitizeEventData(
     const item = sanitizeOutputItem(data.item)
     return item === data.item ? data : { ...data, item }
   }
+  if (type === 'response.output_text.annotation.added' && isContainerCitation(data.annotation)) {
+    return { ...data, annotation: null }
+  }
+  if (type === 'response.content_part.added' || type === 'response.content_part.done') {
+    const part = sanitizeContentPart(data.part)
+    return part === data.part ? data : { ...data, part }
+  }
 
   if (
+    type === 'response.created' ||
+    type === 'response.in_progress' ||
     type === 'response.completed' ||
     type === 'response.incomplete' ||
     type === 'response.failed'

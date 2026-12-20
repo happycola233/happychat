@@ -1,10 +1,16 @@
 import { and, eq, inArray } from 'drizzle-orm'
-import type { ContentPart, ImageGenerationDetails, ImageOptions } from '@shared/types/domain'
+import type {
+  ContentPart,
+  ImageGenerationDetails,
+  ImageOptions,
+  ImagePlacement,
+} from '@shared/types/domain'
 import { db } from '../db/client'
 import { attachments, runEvents } from '../db/schema'
 import { newId } from '../lib/id'
 import { detectRasterImageFormat, RASTER_IMAGE_FORMATS } from '../lib/image-format'
 import { removeUpload, saveUpload, sha256 } from '../storage/files'
+import type { RunAttemptRuntime } from './execute-run'
 
 export interface StoredGeneratedImage {
   attachmentId: string
@@ -96,6 +102,17 @@ export function storeGeneratedImageAttachment(args: StoreGeneratedImageArgs): St
     byteSize: buf.length,
     storagePath,
   }
+}
+
+/** 正文插图与代码执行图复用附件及重试清理流程，带 placement 的图片不计独立生图次数。 */
+export function storePositionedImage(
+  args: StoreGeneratedImageArgs,
+  placement: ImagePlacement,
+  persistEmit: RunAttemptRuntime['persistEmit'],
+): Extract<ContentPart, { type: 'image_result' }> {
+  const { attachmentId, mime } = storeGeneratedImageAttachment(args)
+  persistEmit('image.generation.completed', { attachmentId, mime, placement })
+  return { type: 'image_result', attachment_id: attachmentId, mime, placement }
 }
 
 /** 删除临时预览或被整次重新生成取代的图片；当前保留的最终图不走这里。 */

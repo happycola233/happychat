@@ -42,13 +42,14 @@ describe('inferModelDefaults', () => {
         file_input: true,
         web_search: true,
         x_search: false,
-        code_execution: false,
+        code_execution: true,
         image_generation: false,
         reasoning: true,
         artifacts: true,
       },
       defaultEffort: 'medium',
       defaultWebSearch: false,
+      defaultCodeExecution: true,
       replayProviderContext: false,
       hardParams: { reasoning: { summary: 'auto' } },
     })
@@ -132,8 +133,19 @@ describe('inferModelDefaults', () => {
     expect(body.model).toBe(modelId)
     expect(body.reasoning).toEqual({ effort, summary: 'auto' })
     expect(body).not.toHaveProperty('max_output_tokens')
-    expect(body).not.toHaveProperty('tools')
+    expect(body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
+    expect(body.include).toEqual(['code_interpreter_call.outputs'])
   })
+
+  it.each(['gpt-5.4-pro', 'gpt-5.3-codex', 'gpt-6.2-sol-preview', 'xai/grok-4', 'other'])(
+    '不给 %s 自动开启 OpenAI 代码解释器',
+    (modelId) => {
+      expect(inferModelDefaults(modelId)).toMatchObject({
+        capabilities: { code_execution: false },
+        defaultCodeExecution: false,
+      })
+    },
+  )
 
   it('为 Anthropic 目录模型生成原生 Messages 配置和可见高级 JSON', () => {
     const defaults = inferModelDefaults('claude-sonnet-5', 'anthropic')

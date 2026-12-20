@@ -272,7 +272,7 @@ function ModelEditorForm({
   })
   const [defaultWebSearch, setDefaultWebSearch] = useState(model?.defaultWebSearch ?? false)
   const [defaultXSearch, setDefaultXSearch] = useState(model?.defaultXSearch ?? false)
-  // 新建的原生协议模型默认开启代码执行；其他协议保存时会统一收敛为关闭。
+  // 新模型在具备代码执行能力时默认开启，保存时按能力位收敛。
   const [defaultCodeExecution, setDefaultCodeExecution] = useState(
     model?.defaultCodeExecution ?? true,
   )
@@ -384,8 +384,12 @@ function ModelEditorForm({
       }))
       if (preset) applyEfforts(preset.allowedEfforts, preset.defaultEffort)
       else resetManualEfforts()
-    } else if (nextKind === 'responses') {
-      setCaps((current) => ({ ...current, web_search: true }))
+    } else if (preset?.kind === 'responses') {
+      setCaps((current) => ({
+        ...current,
+        web_search: true,
+        code_execution: preset.capabilities.code_execution,
+      }))
     }
     if (isNativeModelKind(kind)) setReplayProviderContext(false)
     // 只管理自动填入的摘要模板。管理员改过或主动清空的 JSON 保持原样。
@@ -1020,9 +1024,11 @@ function ModelEditorForm({
               <ToggleRow
                 label="默认开启代码执行"
                 description={
-                  isGeminiKind(kind)
-                    ? '模型可在上游沙箱中运行 Python 完成计算与数据处理，用户可在输入区随时开关。对话上下文包含 PDF 时，该次请求不启用代码执行，以保证文件可被读取。'
-                    : '模型可在上游沙箱中运行代码、读写文件，并在代码里批量调用联网搜索与网页抓取；用户可在输入区随时开关。'
+                  kind === 'responses'
+                    ? '模型可在上游沙箱中运行 Python，完成计算、分析数据和绘图。用户可在输入区随时开关。沙箱可能产生额外费用。'
+                    : isGeminiKind(kind)
+                      ? '模型可在上游沙箱中运行 Python 完成计算与数据处理，用户可在输入区随时开关。对话上下文包含 PDF 时，该次请求不启用代码执行，以保证文件可被读取。'
+                      : '模型可在上游沙箱中运行代码、读写文件，并在代码里批量调用联网搜索与网页抓取。用户可在输入区随时开关。'
                 }
                 checked={defaultCodeExecution}
                 onChange={setDefaultCodeExecution}
@@ -1325,19 +1331,19 @@ function ModelEditorForm({
               </div>
             ) : kind === 'chat' ? (
               <p className="text-xs leading-5 text-neutral-400">
-                Chat Completions 不提供站内的联网搜索或 X
-                搜索开关；其他上游支持的硬参数仍会原样合并。
+                Chat Completions 不提供联网搜索、X 搜索或代码执行开关。
               </p>
             ) : (
               <p className="text-xs leading-5 text-neutral-400">
                 <code className="font-mono">tools</code> 里的{' '}
                 <code className="font-mono">web_search</code> /{' '}
-                <code className="font-mono">x_search</code>{' '}
-                只作为参数模板：开关开启时与生成的工具合并（如{' '}
+                <code className="font-mono">x_search</code> /{' '}
+                <code className="font-mono">code_interpreter</code>{' '}
+                只在相应工具开启时生效。代码执行默认使用自动容器。可在这里调整工具参数，例如{' '}
                 <code className="break-all font-mono">
                   {'{"tools":[{"type":"web_search","enable_image_search":false}]}'}
                 </code>
-                ），关闭时整条丢弃，不会反过来把工具塞进请求。其他工具仍可在这里直接追加。
+                。其他工具可直接追加。
               </p>
             )}
           </FormSection>

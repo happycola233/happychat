@@ -49,7 +49,7 @@ function isAnthropicServerTool(tool: unknown): boolean {
   )
 }
 
-const OPENAI_TOOL_TYPES = new Set(['web_search', 'x_search'])
+const OPENAI_TOOL_TYPES = new Set(['web_search', 'x_search', 'code_interpreter'])
 const GEMINI_TOOL_TYPES = new Set(Object.keys(GENERATE_CONTENT_TOOLS))
 const GENERATE_TOOL_KEYS = new Set([...GEMINI_TOOL_TYPES, ...Object.values(GENERATE_CONTENT_TOOLS)])
 

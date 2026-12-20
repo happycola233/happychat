@@ -189,13 +189,19 @@ export function buildRequestPreview(
         source: '过程预览',
         description: '过程预览张数大于 0 时以 SSE 流式接收预览图；GIF、SVG 与多张时不流式。',
       }
-    if (name === 'tools')
+    if (name === 'tools' && (model.kind === 'responses' || isNativeModelKind(model.kind)))
       return {
         name,
         source: '工具开关 · 高级 JSON',
         description: isNativeModelKind(model.kind)
           ? '联网和代码执行按当前开关启用，其他工具按高级 JSON 发送。'
-          : '联网与 X 搜索按当前开关保留或移除，再合并工具模板；其他工具按高级 JSON 发送。',
+          : '联网、X 搜索和代码执行分别按当前开关启用，工具参数可在高级 JSON 中调整。',
+      }
+    if (name === 'include' && model.kind === 'responses')
+      return {
+        name,
+        source: '工具开关 · 私有上下文 · 高级 JSON',
+        description: '按需请求搜索来源、代码执行结果和加密推理内容，与高级 JSON 中的选项合并去重。',
       }
     if (
       model.kind === 'gemini_generate_content' &&
@@ -217,7 +223,7 @@ export function buildRequestPreview(
         name,
         source: '高级 JSON',
         description:
-          name === 'thinking' || name === 'include' || name === 'generation_config'
+          name === 'thinking' || name === 'generation_config'
             ? '按能力、思考开关与协议规则合并后得到此值。'
             : '高级 JSON 优先于用户参数与模型默认。',
       }

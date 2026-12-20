@@ -311,6 +311,23 @@ describe('ProcessTrack', () => {
     expect(html).toContain('data-testid="process-track-code-icon"')
   })
 
+  it('上游省略源码时仍可查看和复制 Python 日志', () => {
+    const html = renderToStaticMarkup(
+      <ProcessTrack
+        steps={liveStepsFromPersisted([
+          { kind: 'code', execution: { language: 'python', code: '', output: 'result: 123' } },
+        ])}
+        status="completed"
+        startedAt={null}
+        reasoningStarted={false}
+        answerStarted
+      />,
+    )
+    expect(html).toContain('result: 123')
+    expect(html).toContain('复制输出')
+    expect(html).not.toContain('复制代码')
+  })
+
   it('代码运行中显示专属状态行，代码未到达时以骨架占位、到达后在单元顶栏提示运行中', () => {
     const skeletonHtml = renderToStaticMarkup(
       <ProcessTrack

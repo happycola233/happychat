@@ -109,8 +109,8 @@ export function CodeStepContent({ step }: { step: LiveCodeStep }) {
     [execution.code, execution.language],
   )
 
-  // 代码随调用参数稍后到达，进行中先以骨架占位。
-  if (!execution.code) {
+  // 代码随调用参数稍后到达。Responses 也允许源码为空，此时仍展示已返回的日志。
+  if (!execution.code && !execution.output) {
     if (step.status === 'running') {
       return (
         <span className="hc-search-skeleton" role="status" aria-label="正在运行代码">
@@ -195,52 +195,54 @@ export function CodeStepContent({ step }: { step: LiveCodeStep }) {
         ref={cardRef}
         className="hc-code-block hc-code-exec group/exec relative mt-1 overflow-hidden rounded-xl"
       >
-        <div className="relative">
-          <div className="absolute top-1.5 right-2 z-10 flex items-center gap-0.5 rounded-md bg-[#f8f8f9]/90 p-0.5 backdrop-blur-xs transition-opacity duration-150 group-focus-within/exec:opacity-100 group-hover/exec:opacity-100 dark:bg-[#111214]/90 [@media(hover:hover)]:opacity-65">
-            <button
-              type="button"
-              onClick={toggleWrap}
-              aria-label={wrapLabel}
-              aria-pressed={view.wrap}
-              title={wrapLabel}
-              className={EXEC_TOOL_BUTTON_CLASS}
-            >
-              {view.wrap ? (
-                <TextOverflowIcon className="h-3.5 w-3.5" />
-              ) : (
-                <TextWrapIcon className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => copyText(execution.code, 'code')}
-              aria-label="复制代码"
-              title="复制代码"
-              className={EXEC_TOOL_BUTTON_CLASS}
-            >
-              {copiedTarget === 'code' ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <CopyIcon className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
+        {execution.code && (
+          <div className="relative">
+            <div className="absolute top-1.5 right-2 z-10 flex items-center gap-0.5 rounded-md bg-[#f8f8f9]/90 p-0.5 backdrop-blur-xs transition-opacity duration-150 group-focus-within/exec:opacity-100 group-hover/exec:opacity-100 dark:bg-[#111214]/90 [@media(hover:hover)]:opacity-65">
+              <button
+                type="button"
+                onClick={toggleWrap}
+                aria-label={wrapLabel}
+                aria-pressed={view.wrap}
+                title={wrapLabel}
+                className={EXEC_TOOL_BUTTON_CLASS}
+              >
+                {view.wrap ? (
+                  <TextOverflowIcon className="h-3.5 w-3.5" />
+                ) : (
+                  <TextWrapIcon className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => copyText(execution.code, 'code')}
+                aria-label="复制代码"
+                title="复制代码"
+                className={EXEC_TOOL_BUTTON_CLASS}
+              >
+                {copiedTarget === 'code' ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <CopyIcon className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
 
-          <pre
-            id={codeFold.foldable ? codePreId : undefined}
-            style={codeFold.folded ? CODE_FOLD_STYLE : undefined}
-            className={clsx(
-              'pt-2.5 pr-16 pl-3 font-mono text-xs leading-5',
-              codeFold.foldable ? 'pb-1.5' : 'pb-2.5',
-              view.wrap
-                ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
-                : 'hc-scrollbar overflow-x-auto whitespace-pre',
-              codeFold.folded && 'hc-code-exec-folded',
-            )}
-          >
-            <code className="hljs">{highlightedCode}</code>
-          </pre>
-        </div>
+            <pre
+              id={codeFold.foldable ? codePreId : undefined}
+              style={codeFold.folded ? CODE_FOLD_STYLE : undefined}
+              className={clsx(
+                'pt-2.5 pr-16 pl-3 font-mono text-xs leading-5',
+                codeFold.foldable ? 'pb-1.5' : 'pb-2.5',
+                view.wrap
+                  ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+                  : 'hc-scrollbar overflow-x-auto whitespace-pre',
+                codeFold.folded && 'hc-code-exec-folded',
+              )}
+            >
+              <code className="hljs">{highlightedCode}</code>
+            </pre>
+          </div>
+        )}
 
         {codeFold.foldable && (
           <button

@@ -5,6 +5,7 @@ import type { RetryAttemptFailure, RetryFailureStage } from '@shared/types/retry
 import type { RunProgress } from '@shared/types/run-progress'
 import { calculateRequestCost, mergeRequestCosts } from '@shared/util/cost'
 import { isReasoningEnabled } from '@shared/util/reasoning'
+import { APPEND_DELTA_TYPES } from '@shared/util/reasoningSummary'
 import { db } from '../db/client'
 import { runEvents, runs } from '../db/schema'
 import { addMessageUsage } from '../provider/usage'
@@ -49,13 +50,7 @@ function isOutput(type: string, data: Record<string, unknown>): boolean {
   if (type === 'response.output_item.added' && item?.type === 'code_execution_call') {
     return Boolean(item.execution?.code?.trim())
   }
-  if (
-    [
-      'response.output_text.delta',
-      'response.reasoning_summary_text.delta',
-      'response.reasoning_text.delta',
-    ].includes(type)
-  ) {
+  if (APPEND_DELTA_TYPES.has(type)) {
     return typeof data.delta === 'string' && data.delta.length > 0
   }
   return (

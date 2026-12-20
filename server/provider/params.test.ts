@@ -452,6 +452,7 @@ describe('buildResponseBody', () => {
           tools: [
             { type: 'x_search', allowed_x_handles: ['xai'] },
             { type: 'code_interpreter', container: { type: 'auto' } },
+            { type: 'file_search', vector_store_ids: ['vs_test'] },
           ],
         },
       }),
@@ -461,7 +462,63 @@ describe('buildResponseBody', () => {
       stream: true,
     })
 
-    expect(body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
+    expect(body.tools).toEqual([{ type: 'file_search', vector_store_ids: ['vs_test'] }])
+  })
+
+  it('代码执行与搜索独立，开关开启时合并容器模板与所需的 include', () => {
+    const sandbox = { type: 'code_interpreter', container: { type: 'auto', memory_limit: '4g' } }
+    const options: BuildBodyOptions = {
+      model: model({
+        capabilities: { ...model().capabilities, code_execution: true, reasoning: true },
+        allowedEfforts: ['medium'],
+        defaultEffort: 'medium',
+        replayProviderContext: true,
+        hardParams: {
+          tools: [sandbox],
+          include: ['code_interpreter_call.outputs', 'message.output_text.logprobs'],
+        },
+      }),
+      userParams: { code_execution: true },
+      input: [],
+      instructions: null,
+      stream: true,
+    }
+    const body = buildResponseBody(options)
+    expect(body.tools).toEqual([{ type: 'web_search' }, sandbox])
+    expect(body.include).toEqual([
+      'reasoning.encrypted_content',
+      'web_search_call.action.sources',
+      'code_interpreter_call.outputs',
+      'message.output_text.logprobs',
+    ])
+    expect(body).not.toHaveProperty('code_execution')
+  })
+
+  it('关闭沙箱时高级模板不能重新注入工具，显式清空工具时也不请求执行结果', () => {
+    const options: BuildBodyOptions = {
+      model: model({
+        capabilities: { ...model().capabilities, code_execution: true },
+        defaultWebSearch: false,
+        defaultCodeExecution: true,
+        hardParams: { tools: [{ type: 'code_interpreter' }] },
+      }),
+      input: [],
+      instructions: null,
+      stream: true,
+    }
+    expect(buildResponseBody(options)).toMatchObject({
+      tools: [{ type: 'code_interpreter', container: { type: 'auto' } }],
+      include: ['code_interpreter_call.outputs'],
+    })
+    const off = buildResponseBody({ ...options, userParams: { code_execution: false } })
+    expect(off).not.toHaveProperty('tools')
+    expect(off).not.toHaveProperty('include')
+    const cleared = buildResponseBody({
+      ...options,
+      model: { ...options.model, hardParams: { tools: [] } },
+    })
+    expect(cleared.tools).toEqual([])
+    expect(cleared).not.toHaveProperty('include')
   })
 
   it('keeps an explicit empty advanced JSON tools array as an override', () => {

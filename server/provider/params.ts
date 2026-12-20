@@ -1,4 +1,5 @@
 import type { ModelParams } from '@shared/types/domain'
+import { effectiveCodeExecutionEnabled } from '@shared/util/codeExecution'
 import { imageModelProfile, resolveImageOptions } from '@shared/util/imageOptions'
 import { effectiveReasoningEffort } from '@shared/util/reasoning'
 import { effectiveWebSearchEnabled, effectiveXSearchEnabled } from '@shared/util/searchTools'
@@ -44,7 +45,7 @@ const WEB_SEARCH_TOOL_TYPES = new Set(['web_search', 'web_search_preview'])
  * 启停由应用开关（能力位 + 会话开关 + 模型默认）决定的工具。
  * 高级 JSON 里的同名条目只是「参数模板」：开关开启时合并进去，关闭时整条丢弃。
  */
-const TOGGLE_MANAGED_TOOL_KEYS = new Set(['web_search', 'x_search'])
+const TOGGLE_MANAGED_TOOL_KEYS = new Set(['web_search', 'x_search', 'code_interpreter'])
 
 function responseToolMergeKey(tool: unknown): string | null {
   if (!isPlainObject(tool) || typeof tool.type !== 'string') return null
@@ -165,16 +166,22 @@ export function buildResponseBody(o: BuildBodyOptions): Record<string, unknown> 
     include.push('reasoning.encrypted_content')
   }
 
-  // 联网搜索 / X 搜索：是否下发只由开关决定；工具自身的参数（如 xAI 的
-  // enable_image_search）由高级 JSON 里的同名条目在 mergeDeep 阶段合并进来。
-  if (effectiveWebSearchEnabled(model, userParams)) {
+  // 高级 JSON 显式清空工具时也不申请工具输出，其他模板在 mergeDeep 时补充参数。
+  const configuredTools = model.hardParams?.tools
+  const toolsDisabled = Array.isArray(configuredTools) && configuredTools.length === 0
+  if (!toolsDisabled && effectiveWebSearchEnabled(model, userParams)) {
     tools.push({ type: 'web_search' })
     // 检索读到的全部网页，供回答下方「来源」列出没有被引用的网页；不支持的网关会触发 include 降级重试。
     include.push('web_search_call.action.sources')
   }
   // X 搜索（xAI x_search）：与联网搜索独立，可同时下发
-  if (effectiveXSearchEnabled(model, userParams)) {
+  if (!toolsDisabled && effectiveXSearchEnabled(model, userParams)) {
     tools.push({ type: 'x_search' })
+  }
+  if (!toolsDisabled && effectiveCodeExecutionEnabled(model, userParams)) {
+    tools.push({ type: 'code_interpreter', container: { type: 'auto' } })
+    // 未显式请求 outputs 时，部分上游只返回代码，不返回执行日志和内嵌图。
+    include.push('code_interpreter_call.outputs')
   }
 
   if (tools.length > 0) body.tools = tools

@@ -5,17 +5,22 @@ import { modelIdLeaf } from './modelId'
 interface GptModelProfile {
   efforts: readonly string[]
   defaultEffort: string
+  /** 仅为官方型号页确认支持 Code Interpreter 的模型预启用。 */
+  codeInterpreter?: boolean
 }
 
 const ALWAYS_THINKING = {
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   defaultEffort: 'medium',
+  codeInterpreter: true,
 }
 const OPTIONAL_THINKING = {
   efforts: ['none', ...ALWAYS_THINKING.efforts],
   defaultEffort: 'medium',
+  codeInterpreter: true,
 }
 const DEFAULT_OFF = { efforts: ['none', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'none' }
+const DEFAULT_OFF_WITH_CODE = { ...DEFAULT_OFF, codeInterpreter: true }
 const PRO_EFFORTS = ['medium', 'high', 'xhigh']
 
 // 2026-12-12 核对 OpenAI 模型目录与 Reasoning 指南。同代不同型号对 none 的支持不同。
@@ -34,11 +39,11 @@ const GPT_PROFILES = new Map<string, GptModelProfile>([
   ['gpt-5.6-sol', OPTIONAL_THINKING],
   ['gpt-5.6-terra', OPTIONAL_THINKING],
   ['gpt-5.6-luna', OPTIONAL_THINKING],
-  ['gpt-5.5', { efforts: DEFAULT_OFF.efforts, defaultEffort: 'medium' }],
-  ['gpt-5.5-pro', { efforts: PRO_EFFORTS, defaultEffort: 'high' }],
-  ['gpt-5.4', DEFAULT_OFF],
-  ['gpt-5.4-mini', DEFAULT_OFF],
-  ['gpt-5.4-nano', DEFAULT_OFF],
+  ['gpt-5.5', { ...DEFAULT_OFF_WITH_CODE, defaultEffort: 'medium' }],
+  ['gpt-5.5-pro', { efforts: PRO_EFFORTS, defaultEffort: 'high', codeInterpreter: true }],
+  ['gpt-5.4', DEFAULT_OFF_WITH_CODE],
+  ['gpt-5.4-mini', DEFAULT_OFF_WITH_CODE],
+  ['gpt-5.4-nano', DEFAULT_OFF_WITH_CODE],
   ['gpt-5.4-pro', { efforts: PRO_EFFORTS, defaultEffort: 'medium' }],
   ['gpt-5.3-codex', { efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium' }],
   ['gpt-5.2', DEFAULT_OFF],
@@ -65,7 +70,7 @@ export function openAITextModelDefaults(modelId: string, kind: 'responses' | 'ch
     file_input: true,
     web_search: kind === 'responses',
     x_search: kind === 'responses' && baseId.includes('grok'),
-    code_execution: false,
+    code_execution: kind === 'responses' && !!profile?.codeInterpreter,
     image_generation: false,
     reasoning,
     artifacts: true,
@@ -85,7 +90,7 @@ export function openAITextModelDefaults(modelId: string, kind: 'responses' | 'ch
     hardParams,
     defaultWebSearch: false,
     defaultXSearch: false,
-    defaultCodeExecution: false,
+    defaultCodeExecution: capabilities.code_execution,
     replayProviderContext: false,
   }
 }

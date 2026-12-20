@@ -24,7 +24,7 @@ export function normalizeModelCapabilities(
 /**
  * 按执行协议收敛能力位。Chat Completions 路径不提供站内的 Web/X Search 工具，
  * 即使旧记录或客户端仍携带历史配置，也不能继续把它们暴露成可用能力；
- * 代码执行沙箱只存在于 Anthropic / Gemini 原生协议；
+ * 代码执行沙箱仅限 Responses、Anthropic 和 Gemini；
  * 图片模型不生成文字回答，没有附加 Artifacts 协议的位置。
  */
 export function normalizeModelCapabilitiesForKind(

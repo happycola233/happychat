@@ -1,5 +1,6 @@
 import type {
   AssistantPhase,
+  CodeExecution,
   ContentPart,
   ImageGenerationUsage,
   MessageUsage,
@@ -22,6 +23,11 @@ import {
   xSearchActionFromToolInput,
 } from '@shared/util/searchActivity'
 import { providerClientFromRow } from '../provider/client'
+import {
+  codeInterpreterEvent,
+  codeInterpreterExecution,
+  codeInterpreterImages,
+} from '../provider/code-interpreter'
 import { imageToolRequest, parseImageGenerationUsage } from '../provider/image-usage'
 import { friendlyUpstreamMessage, UpstreamError } from '../provider/errors'
 import type { ReasoningReplayContextV1 } from '../provider/reasoning-replay'
@@ -43,9 +49,11 @@ import {
   retainImagePreview,
   type StoredGeneratedImage,
   storeGeneratedImageAttachment,
+  storePositionedImage,
 } from './generated-images'
 import { buildReasoningReplayContext } from './reasoning-replay-capture'
 import { streamResponseWithFallback } from './response-stream-fallback'
+import { emitCodeItem } from './tool-steps'
 import type { EngineContext, RunExecution } from './types'
 import { executeRun, type RunAttemptRuntime } from './execute-run'
 
@@ -113,7 +121,11 @@ interface MutableSearchStep {
   action: SearchAction | null
 }
 
-type MutableProcessStep = MutableReasoningStep | MutableCommentaryStep | MutableSearchStep
+type MutableProcessStep =
+  | MutableReasoningStep
+  | MutableCommentaryStep
+  | MutableSearchStep
+  | { kind: 'code'; id: string }
 
 interface MutableAnswerPart {
   id: string
@@ -139,6 +151,8 @@ async function runResponseAttempt(
   const reasoningStepsById = new Map<string, MutableReasoningStep>()
   const commentaryStepsByItemId = new Map<string, MutableCommentaryStep>()
   const searchStepsByCallId = new Map<string, MutableSearchStep>()
+  const codeExecutionByItemId = new Map<string, CodeExecution>()
+  const savedCodeImageCounts = new Map<string, number>()
   const messagePhaseByItemId = new Map<string, AssistantPhase>()
   const observedOutputItemIds = new Set<string>()
   const answerParts: MutableAnswerPart[] = []
@@ -301,6 +315,26 @@ async function runResponseAttempt(
     step.action = mergeSearchAction(step.action, searchActionFromItem(item))
   }
 
+  // 同一批图可同时出现在 output_item.done 和终态 output。按调用内序号去重，
+  // 不按图片内容去重，避免误删不同运行中相同的图。
+  const saveCodeImages = (id: string, codeIndex: number, images: string[]): void => {
+    for (let index = savedCodeImageCounts.get(id) ?? 0; index < images.length; index++) {
+      imageContentParts.push(
+        storePositionedImage(
+          {
+            userId: ctx.run.userId,
+            messageId: ctx.assistantMessage.id,
+            b64Json: images[index]!,
+            filenamePrefix: `python-${codeIndex + 1}-${index + 1}`,
+          },
+          { kind: 'code', codeIndex },
+          persistEmit,
+        ),
+      )
+      savedCodeImageCounts.set(id, index + 1)
+    }
+  }
+
   // summary 与 raw reasoning_text 是两条独立通道。任一摘要出现后全局压制 raw，
   // 与升级前的策略一致，同时仍按 reasoning item 保留多个过程节点。
   const collectProcessSteps = (): ProcessStep[] => {
@@ -315,6 +349,9 @@ async function runResponseAttempt(
       }
       if (step.kind === 'commentary') {
         return step.text ? [{ kind: 'commentary', text: step.text }] : []
+      }
+      if (step.kind === 'code') {
+        return [{ kind: 'code', execution: codeExecutionByItemId.get(step.id)! }]
       }
       return step.action ? [{ kind: 'search', action: step.action }] : []
     })
@@ -412,6 +449,7 @@ async function runResponseAttempt(
         failed,
         observedOutputItemIds: [...observedOutputItemIds],
         messagePhaseByItemId,
+        codeExecutionByItemId,
         searchActionByItemId: new Map(
           [...searchStepsByCallId].flatMap(([id, step]) =>
             step.action ? [[id, step.action] as const] : [],
@@ -546,6 +584,11 @@ async function runResponseAttempt(
     responseImageItems(response).forEach((item, index) => {
       emitCompletedImage(item as unknown as Record<string, unknown>, `response-${index}`)
     })
+    let codeIndex = 0
+    for (const [index, item] of (response?.output ?? []).entries()) {
+      if (item.type !== 'code_interpreter_call') continue
+      saveCodeImages(item.id ?? `output-${index}`, codeIndex++, codeInterpreterImages(item))
+    }
   }
 
   const captureReasoningReplayContext = (
@@ -614,6 +657,43 @@ async function runResponseAttempt(
       const eventObservedAt = new Date()
       if (ev.type === 'response.image_generation_call.partial_image') {
         savePartialImage(ev.data)
+        continue
+      }
+
+      const call = codeInterpreterEvent(ev)
+      if (call) {
+        const id = call.itemId || processStepIdFromEvent(ev.data, 'code')
+        if (call.itemId) observedOutputItemIds.add(call.itemId)
+        const previous = codeExecutionByItemId.get(id)
+        if (!previous) mutableProcessSteps.push({ kind: 'code', id })
+        else if (ev.type === 'response.code_interpreter_call.in_progress') continue
+
+        const outputIndex = num(ev.data.output_index)
+        if (call.delta !== undefined) {
+          // 增量只存新增代码，避免长脚本每个 token 都重写整段源码。
+          codeExecutionByItemId.set(id, {
+            language: 'python',
+            code: (previous?.code ?? '') + call.delta,
+          })
+          persistEmit(
+            ev.type,
+            { item_id: id, output_index: outputIndex, delta: call.delta },
+            eventObservedAt,
+          )
+        } else {
+          const execution = codeInterpreterExecution(call.snapshot, previous)
+          codeExecutionByItemId.set(id, execution)
+          emitCodeItem(
+            persistEmit,
+            { id, outputIndex, execution, done: call.done },
+            eventObservedAt,
+          )
+          if (call.done) {
+            const images = codeInterpreterImages(call.snapshot)
+            if (images.length)
+              saveCodeImages(id, [...codeExecutionByItemId.keys()].indexOf(id), images)
+          }
+        }
         continue
       }
 

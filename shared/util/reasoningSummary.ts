@@ -9,6 +9,14 @@ export type ReasoningSummaryAccumulator = ReasoningTextAccumulator
 
 const DELTA_IDENTITY_FIELDS = ['item_id', 'output_index', 'content_index', 'summary_index'] as const
 
+/** 只有可直接拼接的文本增量才参与服务端续传压缩和浏览器批量归并。 */
+export const APPEND_DELTA_TYPES = new Set([
+  'response.output_text.delta',
+  'response.reasoning_summary_text.delta',
+  'response.reasoning_text.delta',
+  'response.code_interpreter_call_code.delta',
+])
+
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
@@ -121,6 +129,6 @@ export function responseDeltaIdentityKey(
   type: string,
   data: Record<string, unknown>,
 ): string | null {
-  if (typeof data.delta !== 'string') return null
+  if (!APPEND_DELTA_TYPES.has(type) || typeof data.delta !== 'string') return null
   return JSON.stringify([type, ...DELTA_IDENTITY_FIELDS.map((field) => data[field] ?? null)])
 }

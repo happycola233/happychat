@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { requestPreviewSchema } from '@shared/schemas/request-preview'
 import { createAnthropicDefaultHardParams } from '@shared/util/anthropic'
+import { openAITextModelDefaults } from '@shared/util/openai'
 import { buildRequestPreview } from './request-preview'
 
 const provider = {
@@ -15,6 +16,21 @@ const parsePreview = (input: Record<string, unknown>) =>
   requestPreviewSchema.parse({ route: { providerId: 'provider-demo' }, ...input })
 
 describe('upstream request preview', () => {
+  it('Responses 预览按会话开关显示 Python 沙箱，携带 PDF 时仍可使用', () => {
+    const modelId = 'gpt-6-luna'
+    const model = { ...baseModel, modelId, ...openAITextModelDefaults(modelId, 'responses') }
+    const preview = buildRequestPreview(provider, parsePreview({ model, includeFile: true }))
+    expect(preview.body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
+    expect(preview.body.include).toEqual(['code_interpreter_call.outputs'])
+    const disabled = buildRequestPreview(
+      provider,
+      parsePreview({ model, userParams: { code_execution: false } }),
+    )
+    expect(disabled.body).not.toHaveProperty('tools')
+    expect(disabled.body).not.toHaveProperty('include')
+    expect(openAITextModelDefaults(modelId, 'chat').capabilities.code_execution).toBe(false)
+  })
+
   it('shows the final merged parameters, fixed streaming and runtime instructions without accessing upstream', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     const input = parsePreview({

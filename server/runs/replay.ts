@@ -7,18 +7,7 @@ export interface ReplayableRunEvent {
   data: Record<string, unknown>
 }
 
-const APPEND_DELTA_TYPES = new Set([
-  'response.output_text.delta',
-  'response.reasoning_summary_text.delta',
-  'response.reasoning_text.delta',
-])
-
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
-
-function deltaReplayKey(ev: ReplayableRunEvent): string | null {
-  if (!APPEND_DELTA_TYPES.has(ev.type)) return null
-  return responseDeltaIdentityKey(ev.type, ev.data)
-}
 
 /**
  * 历史回放不需要逐 token 重演动画；把连续、同一输出槽位的 delta 合并，
@@ -30,7 +19,7 @@ export function compactRunEventsForReplay<T extends ReplayableRunEvent>(events: 
 
   for (const storedEvent of events) {
     const ev = normalizeReasoningDelta(storedEvent)
-    const key = deltaReplayKey(ev)
+    const key = responseDeltaIdentityKey(ev.type, ev.data)
     const previous = compacted.at(-1)
     if (key && previous && previousKey === key) {
       compacted[compacted.length - 1] = {

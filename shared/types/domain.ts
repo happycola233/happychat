@@ -45,7 +45,7 @@ export type AnnouncementPhase = 'draft' | 'scheduled' | 'active' | 'expired'
  *
  * `x_search` 是 xAI Grok 独有的 X（原 Twitter）站内检索工具，与 `web_search` 相互独立，
  * 可同时开启；旧记录没有该字段，读取时按 false 处理。
- * `code_execution` 是 Anthropic / Gemini 原生协议的服务端代码执行沙箱，由聊天输入区开关启停。
+ * `code_execution` 控制 Responses、Anthropic 和 Gemini 的服务端代码执行沙箱。
  */
 export interface ModelCapabilities {
   vision: boolean
@@ -482,7 +482,7 @@ export interface SearchSource {
 export type AssistantPhase = 'commentary' | 'final_answer'
 
 /**
- * 一次服务端代码执行（Anthropic code_execution 及其 bash / 文件编辑子工具、Gemini code_execution）。
+ * 一次服务端代码执行（OpenAI Code Interpreter、Anthropic 和 Gemini 代码执行工具）。
  * 文件编辑操作也折算成一段可读的命令，界面与导出只需处理「代码 + 输出」一种形态。
  */
 export interface CodeExecution {

@@ -1,5 +1,6 @@
 import type {
   AssistantPhase,
+  CodeExecution,
   ContentPart,
   MessageUsage,
   ProcessStep,
@@ -8,6 +9,7 @@ import type {
 } from '@shared/types/domain'
 import { joinReasoningSummaryParts } from '@shared/util/reasoningSummary'
 import { mergeSearchAction, searchActionFromItem } from '@shared/util/searchActivity'
+import { codeInterpreterExecution } from './code-interpreter'
 import type { UpstreamResponse, UpstreamSummaryPart, UpstreamUsage } from './upstream-types'
 
 export interface ParsedResponse {
@@ -25,6 +27,7 @@ export interface ParsedResponse {
 export interface ParseResponseOptions {
   messagePhaseByItemId?: ReadonlyMap<string, AssistantPhase>
   searchActionByItemId?: ReadonlyMap<string, SearchAction>
+  codeExecutionByItemId?: ReadonlyMap<string, CodeExecution>
 }
 
 export function mapUsage(u: UpstreamUsage | undefined): MessageUsage {
@@ -55,7 +58,7 @@ export function parseResponse(
     (item) => item.type === 'reasoning' && item.summary?.some(summaryPartText),
   )
 
-  for (const item of r.output ?? []) {
+  for (const [index, item] of (r.output ?? []).entries()) {
     if (item.type === 'message') {
       let itemText = ''
       const itemAnnotations: UrlCitation[] = []
@@ -101,6 +104,9 @@ export function parseResponse(
       )
       const reasoningText = hasReasoningSummary ? summary : raw
       if (reasoningText) processSteps.push({ kind: 'reasoning', text: reasoningText })
+    } else if (item.type === 'code_interpreter_call') {
+      const captured = options.codeExecutionByItemId?.get(item.id ?? `output-${index}`)
+      processSteps.push({ kind: 'code', execution: codeInterpreterExecution(item, captured) })
     } else {
       const capturedAction = item.id ? options.searchActionByItemId?.get(item.id) : undefined
       const action = mergeSearchAction(capturedAction ?? null, searchActionFromItem(item))

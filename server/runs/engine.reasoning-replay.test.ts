@@ -125,6 +125,158 @@ async function createEngineFixture(input: unknown[] = []) {
   }
 }
 
+describe('runEngine Code Interpreter', () => {
+  it.each(['full', 'missingOutputs', 'collapsed'])(
+    '保留运行结果且同一次执行的图只存一次（%s）',
+    async (terminal) => {
+      const fixture = await createEngineFixture()
+      const call = {
+        id: 'ci_1',
+        type: 'code_interpreter_call',
+        container_id: 'private-container',
+        status: 'completed',
+        code: 'print(42)',
+        outputs: [
+          { type: 'logs', logs: '42\n' },
+          { type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=' },
+          { type: 'image', url: 'data:image/png;base64,bm90IGFuIGltYWdl' },
+          { type: 'image', url: 'https://example.test/private-image' },
+        ],
+      }
+      const annotation = {
+        type: 'container_file_citation',
+        container_id: call.container_id,
+        file_id: 'private-file',
+      }
+      const part = { type: 'output_text', text: '42', annotations: [annotation] }
+      const answer = { id: 'msg', type: 'message', content: [part] }
+      const output =
+        terminal === 'collapsed'
+          ? [answer]
+          : [terminal === 'full' ? call : { ...call, code: null, outputs: null }, answer]
+      const slot = { item_id: call.id, output_index: 0 }
+      const fetchMock = vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'response.created',
+            response: { tools: [{ type: 'code_interpreter', container: call.container_id }] },
+          },
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...call, status: 'in_progress', code: '', outputs: [] },
+          },
+          { type: 'response.code_interpreter_call.in_progress', ...slot },
+          {
+            type: 'response.code_interpreter_call_code.delta',
+            ...slot,
+            delta: 'print(',
+            obfuscation: 'padding',
+          },
+          { type: 'response.code_interpreter_call_code.delta', ...slot, delta: '42)' },
+          { type: 'response.code_interpreter_call_code.done', ...slot, code: call.code },
+          { type: 'response.code_interpreter_call.interpreting', ...slot },
+          { type: 'response.code_interpreter_call.completed', ...slot },
+          { type: 'response.output_item.done', output_index: 0, item: call },
+          { type: 'response.output_item.added', output_index: 1, item: answer },
+          { type: 'response.output_text.delta', item_id: answer.id, delta: '42' },
+          { type: 'response.output_text.annotation.added', item_id: answer.id, annotation },
+          { type: 'response.content_part.done', item_id: answer.id, part },
+          { type: 'response.output_item.done', output_index: 1, item: answer },
+          { type: 'response.completed', response: { status: 'completed', output } },
+        ]),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const { db } = dbClient
+      await runOnSingleRoute(db, schema, engine.runEngine, fixture)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const saved = db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.id, fixture.assistantMessage.id))
+        .get()!
+      const execution = { language: 'python', code: 'print(42)', output: '42' }
+      expect(saved.processSteps).toEqual([{ kind: 'code', execution }])
+      expect(saved.content).toMatchObject([
+        { type: 'output_text', text: '42' },
+        { type: 'image_result', placement: { kind: 'code', codeIndex: 0 } },
+      ])
+      expect(
+        db
+          .select()
+          .from(schema.attachments)
+          .where(eq(schema.attachments.messageId, saved.id))
+          .all(),
+      ).toHaveLength(1)
+      expect(
+        db.select().from(schema.usageLogs).where(eq(schema.usageLogs.runId, fixture.run.id)).get()
+          ?.generatedImageCount,
+      ).toBe(0)
+      const events = db
+        .select()
+        .from(schema.runEvents)
+        .where(eq(schema.runEvents.runId, fixture.run.id))
+        .orderBy(schema.runEvents.sequenceNumber)
+        .all()
+      expect(JSON.stringify(events)).not.toMatch(/private-|data:image|obfuscation/)
+      expect(
+        events
+          .filter((e) => e.type === 'response.code_interpreter_call_code.delta')
+          .map((e) => e.data.delta),
+      ).toEqual(['print(', '42)'])
+      expect(events.find((e) => e.type === 'response.output_item.done')?.data.item).toMatchObject({
+        type: 'code_execution_call',
+        id: call.id,
+        execution,
+      })
+      expect(events.filter((e) => e.type === 'image.generation.completed')).toHaveLength(1)
+      expect(events.filter((e) => e.type === 'answer.started')).toMatchObject([
+        { data: { itemId: answer.id } },
+      ])
+      expect(events.at(-1)?.data.processSteps).toEqual(saved.processSteps)
+    },
+  )
+
+  it('中断时保留分段到达的代码，不把源码写入正文', async () => {
+    const fixture = await createEngineFixture()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'response.code_interpreter_call_code.delta', item_id: 'a', delta: 'print(' },
+          { type: 'response.code_interpreter_call_code.delta', item_id: 'a', delta: '2' },
+          {
+            type: 'response.incomplete',
+            response: {
+              status: 'incomplete',
+              output: [
+                {
+                  id: 'a',
+                  type: 'code_interpreter_call',
+                  code: null,
+                  outputs: null,
+                  status: 'incomplete',
+                },
+              ],
+            },
+          },
+        ]),
+      ),
+    )
+    await runOnSingleRoute(dbClient.db, schema, engine.runEngine, fixture)
+    const saved = await dbClient.db.query.messages.findFirst({
+      where: eq(schema.messages.id, fixture.assistantMessage.id),
+    })
+    expect(saved).toMatchObject({
+      status: 'interrupted',
+      content: [],
+      processSteps: [
+        { kind: 'code', execution: { language: 'python', code: 'print(2', failed: true } },
+      ],
+    })
+  })
+})
+
 describe('runEngine reasoning replay privacy and terminal handling', () => {
   it('routes commentary deltas into processSteps and starts the answer only for final output', async () => {
     const fixture = await createEngineFixture()

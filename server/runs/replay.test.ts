@@ -12,6 +12,20 @@ const ev = (
 })
 
 describe('compactRunEventsForReplay', () => {
+  it('合并同一次 Python 调用的代码片段，保留调用边界', () => {
+    const type = 'response.code_interpreter_call_code.delta'
+    expect(
+      compactRunEventsForReplay([
+        ev(1, type, { item_id: 'ci_a', delta: 'print' }),
+        ev(2, type, { item_id: 'ci_a', delta: '(1)' }),
+        ev(3, type, { item_id: 'ci_b', delta: '2' }),
+      ]),
+    ).toEqual([
+      ev(2, type, { item_id: 'ci_a', delta: 'print(1)' }),
+      ev(3, type, { item_id: 'ci_b', delta: '2' }),
+    ])
+  })
+
   it('preserves the first delta timestamp while advancing the replay cursor', () => {
     const compacted = compactRunEventsForReplay([
       {

@@ -9,9 +9,9 @@ export interface CodeExecutionModelConfig {
   defaultCodeExecution?: boolean | null
 }
 
-/** 服务端代码执行沙箱只接入 Anthropic Messages 与 Gemini 原生协议。 */
+/** OpenAI 兼容供应商只有 Responses 接口提供代码解释器。 */
 export function modelKindSupportsCodeExecution(kind: ModelKind | undefined): boolean {
-  return isNativeModelKind(kind)
+  return kind === 'responses' || isNativeModelKind(kind)
 }
 
 /** 计算一次请求最终是否启用代码执行，前后端与会话恢复共用同一口径。 */
@@ -32,7 +32,7 @@ export function effectiveCodeExecutionEnabled(
 
 /**
  * Gemini 的代码执行不接受文档内容（上游返回 400「mime type is not supported for code
- * execution」），请求带有文档时只能暂停代码执行；Anthropic 沙箱与文档可以同时使用。
+ * execution」），请求带有文档时只能暂停代码执行。此限制不适用于其他协议。
  */
 export function codeExecutionConflictsWithDocuments(kind: ModelKind | undefined): boolean {
   return isGeminiKind(kind)

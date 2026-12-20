@@ -22,7 +22,7 @@ import {
 import type { AttemptResult } from './finalize'
 import type { EngineContext, RunExecution } from './types'
 import { executeRun, type RunAttemptRuntime } from './execute-run'
-import { storeGeneratedImageAttachment } from './generated-images'
+import { storePositionedImage } from './generated-images'
 import { ToolStepTracker } from './tool-steps'
 
 /** 长输出由服务端按 64K 分段；超过 max_output_tokens 所需段数说明上游状态异常。 */
@@ -178,28 +178,22 @@ async function runGeminiAttempt(
               }
             }
             if (effect.type === 'image') {
-              const image = storeGeneratedImageAttachment({
-                b64Json: effect.data,
-                userId: ctx.run.userId,
-                messageId: ctx.assistantMessage.id,
-                filenamePrefix: `gemini-${images.length + 1}`,
-              })
               const placement: ImagePlacement =
                 effect.callId !== undefined
                   ? { kind: 'code', codeIndex: toolSteps.codeIndex(effect.callId) }
                   : { kind: 'inline', textOffset: text.length }
-              images.push({
-                type: 'image_result',
-                attachment_id: image.attachmentId,
-                mime: image.mime,
-                placement,
-              })
-              // 复用图片附件的重试清理机制，按 placement 区分正文、工具输出和独立生图。
-              persistEmit('image.generation.completed', {
-                attachmentId: image.attachmentId,
-                mime: image.mime,
-                placement,
-              })
+              images.push(
+                storePositionedImage(
+                  {
+                    b64Json: effect.data,
+                    userId: ctx.run.userId,
+                    messageId: ctx.assistantMessage.id,
+                    filenamePrefix: `gemini-${images.length + 1}`,
+                  },
+                  placement,
+                  persistEmit,
+                ),
+              )
             } else if (effect.type === 'tool_call_start') {
               // 图文混排已形成可交付的正文，后续工具调用不能撤回插图的文字定位。
               if (pendingAnswer && !images.some((image) => image.placement?.kind === 'inline')) {
