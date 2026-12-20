@@ -93,6 +93,26 @@ it('搜索建议保留样式与 Google 直达链接，移除主动内容和非�
 })
 
 describe('buildGeminiBody', () => {
+  it('Helium 以 minimal 档发送思考摘要、联网和代码执行，保留网关的模型 ID', () => {
+    const modelId = 'google/gemini-helium'
+    const defaults = inferModelDefaults(modelId, 'gemini')
+    expect(defaults.capabilities).toMatchObject({ vision: true, file_input: true })
+    expect(defaults.replayProviderContext).toBe(true)
+    expect(
+      buildGeminiBody({
+        model: { modelId, ...defaults },
+        input: [],
+        instructions: null,
+        userParams: { reasoning_effort: 'minimal', web_search: true },
+        stream: true,
+      }),
+    ).toMatchObject({
+      model: modelId,
+      generation_config: { thinking_level: 'minimal', thinking_summaries: 'auto' },
+      tools: [{ type: 'google_search' }, { type: 'url_context' }, { type: 'code_execution' }],
+    })
+  })
+
   it('图文型号按支持情况预置搜索和文档输入，不下发代码执行或网址读取', () => {
     function request(modelId: string) {
       const defaults = inferModelDefaults(modelId, 'gemini')

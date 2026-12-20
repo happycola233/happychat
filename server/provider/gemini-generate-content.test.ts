@@ -41,6 +41,34 @@ describe('Gemini generateContent 请求', () => {
     )
   })
 
+  it('Helium 支持五档思考并在联网时请求工具调用记录', () => {
+    const m = model('models/gemini-helium')
+    const args = { model: m, contents: [], instructions: null }
+    expect(m.allowedEfforts.map((e) => e.value)).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+    ])
+    expect(buildGenerateContentBody(args)).toEqual({
+      contents: [],
+      generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } },
+      tools: [{ codeExecution: {} }],
+    })
+    expect(
+      buildGenerateContentBody({
+        ...args,
+        userParams: { reasoning_effort: 'xhigh', web_search: true },
+      }),
+    ).toEqual({
+      contents: [],
+      generationConfig: { thinkingConfig: { thinkingLevel: 'XHIGH', includeThoughts: true } },
+      tools: [{ googleSearch: {} }, { urlContext: {} }, { codeExecution: {} }],
+      toolConfig: { includeServerSideToolInvocations: true },
+    })
+  })
+
   it('预览与线路一致，ID 和流式选项在 URL，PDF 只暂停代码执行', () => {
     const result = buildRequestPreview(
       {

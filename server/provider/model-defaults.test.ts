@@ -449,6 +449,8 @@ describe('inferModelDefaults', () => {
   })
 
   it.each([
+    ['gemini-helium', 'high', 'minimal low medium high xhigh'],
+    ['models/gemini-4-helium', 'high', 'minimal low medium high xhigh'],
     ['google/gemini-4-hydrogen', 'high', 'low medium high xhigh'],
     ['models/gemini-4-neon', 'high', 'low medium high xhigh'],
     ['publishers/google/models/gemini-4-carbon', 'medium', 'low medium high'],

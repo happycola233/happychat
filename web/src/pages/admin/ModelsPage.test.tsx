@@ -215,6 +215,9 @@ describe('ModelsPage model actions', () => {
       toolConfig: { includeServerSideToolInvocations: true },
     })
     expect(efforts()).toEqual(['low', 'medium', 'high', 'xhigh'])
+    fill(modelId, 'gemini-helium')
+    expect(efforts()).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
+    expect(JSON.parse(json.value).toolConfig).toEqual({ includeServerSideToolInvocations: true })
     fill(modelId, 'gemini-nano-banana-3')
     expect(JSON.parse(json.value).tools).toEqual([{ googleSearch: {} }])
     expect(JSON.parse(json.value)).not.toHaveProperty('toolConfig')

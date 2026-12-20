@@ -94,12 +94,13 @@ export type ModelEditorSection =
   | 'advanced'
   | 'preview'
 
+const GEMINI_MODEL_EXAMPLE = { modelId: 'gemini-helium', displayName: 'Gemini Helium' }
 const MODEL_INPUT_EXAMPLES: Record<ModelKind, { modelId: string; displayName: string }> = {
   responses: { modelId: 'gpt-6.3-astra', displayName: 'GPT-6.3 Astra' },
   chat: { modelId: 'deepseek-v4-pro', displayName: 'DeepSeek-V4-Pro' },
   anthropic: { modelId: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5' },
-  gemini: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
-  gemini_generate_content: { modelId: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen' },
+  gemini: GEMINI_MODEL_EXAMPLE,
+  gemini_generate_content: GEMINI_MODEL_EXAMPLE,
   image: { modelId: 'gpt-image-2.6-flare', displayName: 'GPT Image 2.6 Flare' },
 }
 

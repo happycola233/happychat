@@ -191,7 +191,7 @@ async function callTitleModel(
     }
   }
   if (m.kind === 'gemini') {
-    const profile = geminiModelProfile(m.modelId)
+    const profile = geminiModelProfile(target.upstreamModelId, m.kind)
     // 标题使用型号允许的最低思考档位；默认不思考的型号省略该参数即可。
     const thinkingLevel = profile.canDisableThinking ? null : profile.thinkingLevels[0]
     const resp = (await client.createGeminiInteraction({

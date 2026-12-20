@@ -19,7 +19,7 @@ export const GENERATE_CONTENT_TOOLS: Record<string, string> = {
 
 /**
  * 两种 Gemini API 共用型号档案，协议差异在各自的请求构建器中处理。
- * https://aistudio.google.com/docs/thinking#controlling-thinking（2026-12-12 核对）。
+ * https://aistudio.google.com/docs/thinking#understanding-thinking-levels（2026-12-20 核对）。
  * 专用型号按各自的模型页配置工具和文档输入。
  */
 export interface GeminiModelProfile {
@@ -32,9 +32,10 @@ export interface GeminiModelProfile {
   supportsDocuments: boolean
 }
 
-const FULL_LEVELS = ['low', 'medium', 'high', 'xhigh']
 const STANDARD_LEVELS = ['low', 'medium', 'high']
-const LEVELS_WITH_MINIMAL = ['minimal', 'low', 'medium', 'high']
+const LEVELS_WITH_MINIMAL = ['minimal', ...STANDARD_LEVELS]
+const LEVELS_WITH_XHIGH = [...STANDARD_LEVELS, 'xhigh']
+const HELIUM_LEVELS = ['minimal', ...LEVELS_WITH_XHIGH]
 
 /** 前缀更长的型号排在前面，避免 gemini-3-flash 抢先匹配 gemini-3-flash-lite 之类的变体。 */
 const KNOWN_PROFILES: [
@@ -43,8 +44,11 @@ const KNOWN_PROFILES: [
   defaultLevel: string | null,
   overrides?: Partial<Pick<GeminiModelProfile, 'toolTypes' | 'supportsDocuments'>>,
 ][] = [
-  ['gemini-4-neon', FULL_LEVELS, 'high'],
-  ['gemini-4-hydrogen', FULL_LEVELS, 'high'],
+  // 官方 ID 不含代际数字。兼容网关的带版本号别名，不改写实际请求的型号。
+  ['gemini-helium', HELIUM_LEVELS, 'high'],
+  ['gemini-4-helium', HELIUM_LEVELS, 'high'],
+  ['gemini-4-neon', LEVELS_WITH_XHIGH, 'high'],
+  ['gemini-4-hydrogen', LEVELS_WITH_XHIGH, 'high'],
   ['gemini-4-carbon', STANDARD_LEVELS, 'medium'],
   ['gemini-4-argon', STANDARD_LEVELS, 'medium'],
   ['gemini-3.8-flash', STANDARD_LEVELS, 'medium'],
@@ -141,11 +145,11 @@ export function createGenerateContentDefaultHardParams(
   const id = modelIdLeaf(modelId)
   const imageModel = /^gemini-(?:nano-banana-|.*-image(?:-|$))/.test(id)
   if (imageModel) generationConfig.responseModalities = ['TEXT', 'IMAGE']
-  // Gemini 3/4 文本模型可随流返回内置工具的调用和结果，供后续轮次原样回放。
+  // Helium 和 Gemini 3/4 文本模型可随流返回内置工具的调用和结果，供后续轮次原样回放。
   // https://aistudio.google.com/docs/tool-combination?generate-content=true
   const includeInvocations =
     !imageModel &&
-    /^gemini-[34](?:[.-]|$)/.test(id) &&
+    (matchesModel(id, 'gemini-helium') || /^gemini-[34](?:[.-]|$)/.test(id)) &&
     profile.toolTypes.some((type) => GEMINI_WEB_TOOL_TYPES.includes(type))
   const tools = profile.toolTypes.map((type) => ({ [GENERATE_CONTENT_TOOLS[type]!]: {} }))
   return {

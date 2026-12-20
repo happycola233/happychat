@@ -692,6 +692,26 @@ describe('标题总结', () => {
     })
   })
 
+  it('Interactions 标题按线路实际使用的 Helium 选择 minimal 档位', async () => {
+    const { conversationId, modelId } = await createFixture('gemini')
+    await dbClient.db
+      .update(schema.modelRoutes)
+      .set({ upstreamModelId: 'gemini-helium' })
+      .where(eq(schema.modelRoutes.modelId, modelId))
+    await appConfig.updateAppConfig({ titleModelId: modelId })
+    providerMocks.createGeminiInteraction.mockResolvedValue({
+      status: 'completed',
+      steps: [{ type: 'model_output', content: [{ type: 'text', text: '新标题' }] }],
+    })
+    await title.maybeGenerateTitle(conversationId)
+    expect(providerMocks.createGeminiInteraction).toHaveBeenCalledWith({
+      model: 'gemini-helium',
+      input: expect.any(Array),
+      store: false,
+      generation_config: { thinking_level: 'minimal' },
+    })
+  })
+
   it('generateContent 标题只取可见文字，使用线路型号的最低档位并保留思考用量', async () => {
     const { userId, conversationId, modelId } = await createFixture('gemini_generate_content')
     await dbClient.db
