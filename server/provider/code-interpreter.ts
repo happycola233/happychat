@@ -9,19 +9,22 @@ interface CodeInterpreterItem {
   outputs?: unknown
 }
 
+/** 重放时保留原始换行，只有展示时才去掉末尾空白、拼接多段日志。 */
+export function codeInterpreterLogs(outputs: unknown): string[] {
+  if (!Array.isArray(outputs)) return []
+  return outputs
+    .filter(isPlainObject)
+    .flatMap((part) => (part.type === 'logs' && typeof part.logs === 'string' ? [part.logs] : []))
+}
+
 /** added、done 和终态可重复上报同一调用。快照替换增量，缺失的字段保留已收到的结果。 */
 export function codeInterpreterExecution(
   item: CodeInterpreterItem,
   previous?: CodeExecution,
 ): CodeExecution {
-  const logs = Array.isArray(item.outputs)
-    ? item.outputs
-        .filter(isPlainObject)
-        .flatMap((part) =>
-          part.type === 'logs' && typeof part.logs === 'string' ? [part.logs.trimEnd()] : [],
-        )
-        .join('\n')
-    : ''
+  const logs = codeInterpreterLogs(item.outputs)
+    .map((text) => text.trimEnd())
+    .join('\n')
   const output = logs || previous?.output
   const failed = item.status === 'failed' || item.status === 'incomplete'
   return {

@@ -318,7 +318,7 @@ export function buildRequestPreview(
     (model.kind === 'responses' || isNativeModelKind(model.kind))
   )
     notes.push(
-      '已开启私有上下文回传。供应商、地址、接口与上游模型一致时，加密推理或原始模型输出会随历史一起发送。预览不含这些私有内容。',
+      '已开启私有上下文回传。供应商、地址、接口与上游模型一致时，推理、工具调用与结果等私有记录会随历史一起发送。预览不含这些私有内容。',
     )
   if (model.kind === 'anthropic')
     notes.push(

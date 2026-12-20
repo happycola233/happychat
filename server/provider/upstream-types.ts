@@ -37,7 +37,7 @@ export interface UpstreamOutputItem {
   type: string
   role?: string
   phase?: AssistantPhase
-  content?: UpstreamContentPart[]
+  content?: UpstreamContentPart[] | null
   summary?: UpstreamSummaryPart[]
   action?: unknown
   arguments?: unknown
@@ -45,7 +45,10 @@ export interface UpstreamOutputItem {
   name?: string
   /** code_interpreter_call 的代码与日志、图片。代码生成中或网关未回传时可为 null。 */
   code?: string | null
+  container_id?: string
   outputs?: unknown[] | null
+  /** web_search_call 的原始检索结果，仅供服务端多轮重放。 */
+  results?: unknown[] | null
   /** reasoning item 的不透明加密上下文；仅服务端持久化与下一轮重放使用。 */
   encrypted_content?: string | null
   /** image_generation_call 结果（base64） */

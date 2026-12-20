@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { inferModelDefaults } from '../provider/model-defaults'
 import { primaryBody } from '../testing/model-routes'
 import { DEFAULT_CONTEXT_POLICY } from '@shared/util/contextPolicy'
 import type { ContentPart } from '@shared/types/domain'
@@ -485,7 +486,7 @@ describe('上下文优化请求链路', () => {
   })
 })
 
-describe('selectReasoningReplayItems', () => {
+describe('selectResponsesReplayItems', () => {
   const items = [
     {
       id: 'reasoning-source',
@@ -494,6 +495,8 @@ describe('selectReasoningReplayItems', () => {
       encrypted_content: 'opaque-ciphertext',
       summary: [],
     },
+    { id: 'ci_1', type: 'code_interpreter_call', container_id: 'private-container' },
+    { id: 'ws_1', type: 'web_search_call', action: { type: 'search', queries: ['query'] } },
   ]
   const source = {
     providerId: 'provider-source',
@@ -508,9 +511,9 @@ describe('selectReasoningReplayItems', () => {
   }
 
   it('returns the original item array only when the full source tuple matches', () => {
-    expect(prepare.selectReasoningReplayItems({ enabled: true, context, ...source })).toBe(items)
+    expect(prepare.selectResponsesReplayItems({ enabled: true, context, ...source })).toBe(items)
     expect(
-      prepare.selectReasoningReplayItems({ enabled: false, context, ...source }),
+      prepare.selectResponsesReplayItems({ enabled: false, context, ...source }),
     ).toBeUndefined()
   })
 
@@ -520,7 +523,7 @@ describe('selectReasoningReplayItems', () => {
     { upstreamModelId: 'other-model' },
   ])('silently skips a source mismatch: %o', (mismatch) => {
     expect(
-      prepare.selectReasoningReplayItems({
+      prepare.selectResponsesReplayItems({
         enabled: true,
         context,
         ...source,
@@ -529,18 +532,16 @@ describe('selectReasoningReplayItems', () => {
     ).toBeUndefined()
   })
 
-  it('silently skips unknown versions and malformed envelopes', () => {
+  it.each([
+    { version: 2 },
+    { protocol: 'gemini_interactions' },
+    { items: 'not-an-array' },
+    { items: [null] },
+  ])('silently skips foreign or malformed envelopes: %o', (invalid) => {
     expect(
-      prepare.selectReasoningReplayItems({
+      prepare.selectResponsesReplayItems({
         enabled: true,
-        context: { ...context, version: 2 },
-        ...source,
-      }),
-    ).toBeUndefined()
-    expect(
-      prepare.selectReasoningReplayItems({
-        enabled: true,
-        context: { ...context, items: 'not-an-array' },
+        context: { ...context, ...invalid },
         ...source,
       }),
     ).toBeUndefined()
@@ -1135,6 +1136,101 @@ describe('prepareRun active leaf', () => {
       second.userMessage.id,
       second.assistantMessage.id,
     ])
+  })
+
+  it('按原顺序回传上轮推理、进度说明、检索和执行结果，即使本轮关闭工具', async () => {
+    const { runEngine } = await import('./engine')
+    const { userId, modelId } = await createRunnableModel({
+      ...inferModelDefaults('gpt-6.2-sol'),
+      defaultWebSearch: true,
+      replayProviderContext: true,
+    })
+    const first = assertPrepared(await prepare.prepareRun({ userId, modelId, text: '检索后计算' }))
+    const conversationId = first.conversation.id
+    await dbClient.db
+      .update(schema.conversations)
+      .set({ title: '工具历史' })
+      .where(eq(schema.conversations.id, conversationId))
+    const reasoning = {
+      id: 'rs_1',
+      type: 'reasoning',
+      summary: [],
+      encrypted_content: 'private-reasoning',
+    }
+    const search = {
+      id: 'ws_1',
+      type: 'web_search_call',
+      status: 'completed',
+      action: { type: 'search', queries: ['test'] },
+      results: [{ type: 'text_result', text: 'private-search-result' }],
+    }
+    const code = {
+      id: 'ci_1',
+      type: 'code_interpreter_call',
+      status: 'completed',
+      container_id: 'private-container',
+      code: 'print(13 * 7)',
+      outputs: [{ type: 'logs', logs: '91\n' }],
+    }
+    const message = (phase: string, text: string) => ({
+      type: 'message',
+      role: 'assistant',
+      status: 'completed',
+      phase,
+      content: [{ type: 'output_text', text, annotations: [] }],
+    })
+    const progress = message('commentary', '开始查询。')
+    const answer = message('final_answer', '计算完成。')
+    const completed = (output: unknown[]) => {
+      const event = { type: 'response.completed', response: { status: 'completed', output } }
+      return new Response('data: ' + JSON.stringify(event) + '\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    }
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        completed([
+          reasoning,
+          { ...progress, id: 'msg_1' },
+          search,
+          code,
+          { ...answer, id: 'msg_2' },
+        ]),
+      )
+      .mockResolvedValueOnce(completed([message('final_answer', '91')]))
+    try {
+      await runEngine({ ...first, abortController: new AbortController() })
+      const second = assertPrepared(
+        await prepare.prepareRun({
+          userId,
+          modelId,
+          conversationId,
+          text: '刚才输出了什么？',
+          params: { web_search: false, code_execution: false },
+        }),
+      )
+      await runEngine({ ...second, abortController: new AbortController() })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const body = JSON.parse(String(fetchMock.mock.calls[1]![1]?.body))
+      expect(body.store).toBe(false)
+      expect(body.tools).toBeUndefined()
+      const input = body.input as Array<Record<string, unknown>>
+      expect(input.filter((item) => item.role === 'assistant' || item.type !== 'message')).toEqual([
+        reasoning,
+        progress,
+        search,
+        code,
+        answer,
+      ])
+      const events = await dbClient.db
+        .select()
+        .from(schema.runEvents)
+        .where(eq(schema.runEvents.runId, first.run.id))
+      expect(JSON.stringify(events)).not.toContain('private-')
+    } finally {
+      fetchMock.mockRestore()
+    }
   })
 
   it('injects a matching private reasoning context before its historical assistant message', async () => {

@@ -30,7 +30,7 @@ import {
 } from '../provider/code-interpreter'
 import { imageToolRequest, parseImageGenerationUsage } from '../provider/image-usage'
 import { friendlyUpstreamMessage, UpstreamError } from '../provider/errors'
-import type { ReasoningReplayContextV1 } from '../provider/reasoning-replay'
+import type { ResponsesReplayContextV1 } from '../provider/reasoning-replay'
 import {
   classifyResponsesTerminal,
   type ResponsesTerminalState,
@@ -51,7 +51,7 @@ import {
   storeGeneratedImageAttachment,
   storePositionedImage,
 } from './generated-images'
-import { buildReasoningReplayContext } from './reasoning-replay-capture'
+import { buildResponsesReplayContext, replayableResponseTool } from './reasoning-replay-capture'
 import { streamResponseWithFallback } from './response-stream-fallback'
 import { emitCodeItem } from './tool-steps'
 import type { EngineContext, RunExecution } from './types'
@@ -155,6 +155,7 @@ async function runResponseAttempt(
   const savedCodeImageCounts = new Map<string, number>()
   const messagePhaseByItemId = new Map<string, AssistantPhase>()
   const observedOutputItemIds = new Set<string>()
+  const streamedTools = new Map<string, UpstreamOutputItem>()
   const answerParts: MutableAnswerPart[] = []
   const answerPartsById = new Map<string, MutableAnswerPart>()
   let authoritativeAnswerContent: ContentPart[] | null = null
@@ -181,7 +182,7 @@ async function runResponseAttempt(
   let errorCode: string | null = null
   let httpStatus: number | null = null
   let upstreamResponseId: string | null = null
-  let providerReplayContext: ReasoningReplayContextV1 | null = null
+  let providerReplayContext: ResponsesReplayContextV1 | null = null
   let refusalObserved = false
   let receivedTerminalEvent = false
   const finalImages = new Map<
@@ -591,17 +592,20 @@ async function runResponseAttempt(
     }
   }
 
-  const captureReasoningReplayContext = (
+  const captureResponsesReplayContext = (
     terminalState: 'completed' | 'incomplete',
     response: UpstreamResponse | undefined,
   ): void => {
-    providerReplayContext = buildReasoningReplayContext({
+    providerReplayContext = buildResponsesReplayContext({
       runId: ctx.run.id,
       terminalState,
       model: ctx.model,
       provider: ctx.provider,
       requestParams: ctx.run.requestParams as ModelParams | null,
       response,
+      streamedTools,
+      observedOutputItemIds,
+      messagePhaseByItemId,
       warn: (message) => console.warn(message),
     })
   }
@@ -640,7 +644,7 @@ async function runResponseAttempt(
       return { terminal, errorMessage: terminalErrorMessage }
     }
 
-    captureReasoningReplayContext(terminal.state, response)
+    captureResponsesReplayContext(terminal.state, response)
     return { terminal, errorMessage: null }
   }
 
@@ -658,6 +662,21 @@ async function runResponseAttempt(
       if (ev.type === 'response.image_generation_call.partial_image') {
         savePartialImage(ev.data)
         continue
+      }
+
+      // 终态可能省略日志或整条调用，先从完成事件中提取可回传的字段。
+      if (ev.type === 'response.output_item.done') {
+        const item = ev.data.item
+        if (isRecord(item) && typeof item.container_id === 'string') {
+          sensitiveProviderContent.add(item.container_id)
+        }
+        const tool = ctx.model.replayProviderContext && replayableResponseTool(item)
+        if (tool && tool.id) {
+          if (tool.type === 'code_interpreter_call' && !tool.code) {
+            tool.code = codeExecutionByItemId.get(tool.id)?.code || null
+          }
+          streamedTools.set(tool.id, tool)
+        }
       }
 
       const call = codeInterpreterEvent(ev)

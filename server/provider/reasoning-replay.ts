@@ -1,8 +1,10 @@
+import type { UpstreamOutputItem } from './upstream-types'
+
 /**
- * 服务端私有的历史推理重放信封。该数据含上游 opaque 密文，禁止加入 MessageDTO
+ * 服务端私有的 Responses 重放信封。该数据含推理密文和容器标识，禁止加入 MessageDTO
  * 或任何面向浏览器、分享快照、日志的公共数据结构。
  */
-export interface ReasoningReplayContextV1 {
+export interface ResponsesReplayContextV1 {
   version: 1
   source: {
     providerId: string
@@ -11,15 +13,15 @@ export interface ReasoningReplayContextV1 {
   }
   /** 终态响应回显的有效上下文模式，仅记录备用，首版不主动发送 reasoning.context。 */
   reasoningContext: string | null
-  /** 终态 response.output 中 type === 'reasoning' 的 item 原样数组。 */
-  items: unknown[]
+  /** 按上游顺序保存推理和内置工具。夹在其中的 message 只占位，正文来自选中的历史。旧记录只有推理。 */
+  items: UpstreamOutputItem[]
 }
 
 /** Anthropic 必须原样回传完整 assistant content[]，其中可能同时含多种 opaque 字段。 */
 export interface AnthropicReplayContextV1 {
   version: 1
   protocol: 'anthropic_messages'
-  source: ReasoningReplayContextV1['source']
+  source: ResponsesReplayContextV1['source']
   content: Record<string, unknown>[]
 }
 
@@ -27,7 +29,7 @@ export interface AnthropicReplayContextV1 {
 export interface GeminiReplayContextV1 {
   version: 1
   protocol: 'gemini_interactions'
-  source: ReasoningReplayContextV1['source']
+  source: ResponsesReplayContextV1['source']
   steps: Record<string, unknown>[]
 }
 
@@ -35,12 +37,12 @@ export interface GeminiReplayContextV1 {
 export interface GenerateContentReplayContextV1 {
   version: 1
   protocol: 'gemini_generate_content'
-  source: ReasoningReplayContextV1['source']
+  source: ResponsesReplayContextV1['source']
   parts: Record<string, unknown>[]
 }
 
 export type ProviderReplayContext =
-  | ReasoningReplayContextV1
+  | ResponsesReplayContextV1
   | AnthropicReplayContextV1
   | GeminiReplayContextV1
   | GenerateContentReplayContextV1

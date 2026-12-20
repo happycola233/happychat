@@ -73,7 +73,7 @@ _浅色 / 深色 / 跟随系统 · 七种可选重点色 · 全界面简体中�
 - **Claude 5 系列预设**支持 `low` 到 `max` 五档。Opus 5.5 和 Haiku 5.5 默认 `medium`，Sonnet 5.5、Fable 5.2 和 Mythos 5.2 默认 `high`。Haiku 5.5 可关闭思考，Sonnet 5.5 的「关闭」只停止前置思考，工具调用之间仍可显示进度。Opus 5.5、Fable 和 Mythos 始终开启思考。
 - **Gemini 模型预设**按型号和接口配置思考、文件和工具。两种接口都能流式显示思考摘要与回答，低档位时模型可能省略摘要。[Gemini Helium](https://aistudio.google.com/docs/whats-new-gemini-helium)（`gemini-helium`）支持 `minimal`、`low`、`medium`、`high`、`xhigh` 五档，默认 `high`。Gemini 4 Neon / Hydrogen 从 `low` 起，默认 `high`，最高 `xhigh`。Carbon / Argon 默认 `medium`，最高 `high`。Nano Banana 3 可用 Google 搜索，3.1 Flash-Lite Image 不预置工具。两者均可在对话中返回图文。
 - **思考时长**：进展说明不会提前结束计时；没有最终文字的图片回复会计时到回复结束，包含期间的检索与生图等待。上游把事件攒到末尾集中返回、或观测不足一秒时显示「已思考若干秒」，即使没有思考摘要也保留这一行；网关首包前的排队等待不会被误判为缓冲。聊天与分享页保持一致。
-- **提供商私有上下文回传**（可选）：Responses 的 `encrypted_content`，Anthropic 的 thinking 签名、`redacted_thinking`、搜索密文与引用索引，以及 Gemini 的原始 steps 或 parts（思考签名、工具调用与结果），都只在服务端按来源严格门控并原样重放——绝不进入浏览器事件、消息 DTO 或分享快照
+- **提供商私有上下文回传**（可选）支持 Responses 的加密推理、网页检索和沙箱调用记录，Anthropic 的思考签名、`redacted_thinking`、搜索密文与引用索引，以及 Gemini 的原始 steps 或 parts（思考签名、工具调用与结果）。私有记录只在服务端保存，只回传至相同来源，不进入浏览器事件、消息 DTO 或分享快照。
 - **联网搜索 / X 搜索**：一键开关；回答里的引用显示为带网站图标与名称的来源胶囊，同一处多个来源合并为「+N」，悬停或点按展开来源卡片（标题、网址，多来源可翻页），操作栏的「来源」列出本条回答引用的网页与检索读到的其他网页；网站名称与图标由服务器抓取对方首页后缓存，只连接公网地址；支持 Responses web search、Anthropic 原生 `web_search_20260318` / `web_fetch_20260318`（动态过滤、程序化工具调用、容器内 `pause_turn` 续跑和搜索错误状态）与 Gemini 的 Google 搜索 / URL Context（尽量还原引用的来源网站，Interactions 与 generateContent 在回答下方统一用渐变 G 和透明背景的搜索按钮展示建议，点按即可继续搜索）；X 搜索（xAI `x_search`）检索 X（原 Twitter）站内的帖子、讨论串与用户。检索过程与模型思考、进展说明按真实交错顺序展示在同一条过程轨里
 - **服务端代码执行**。OpenAI Responses、Anthropic 和 Gemini 均可在上游沙箱运行代码。每次运行在思考过程中单独展示，支持语法高亮、自动换行、复制和展开长输出。OpenAI 可实时查看 Python 代码和运行日志，内嵌图表跟随对应的执行记录。Anthropic 还支持 Bash、文件编辑与代码中的搜索和网页读取，文件变更以 diff 展示。Gemini 可展示运行时的中间图和正文中的图表，对话中有 PDF 等文档时会暂停代码执行，移除后自动恢复。用户可在模型菜单里独立开关联网搜索和代码执行。
 - **回答提前结束时保留已有内容**。所有模型遇到拒绝或内容过滤时，已经收到的文字、图片、引用、思考摘要和工具执行记录都会保留，停止原因显示在末尾。生图中途被拒绝时，已完成的图片仍可查看，只有预览的图片保留最后一帧并标为预览，不计入成品张数。
@@ -215,8 +215,9 @@ npm run dev                 # 同时启动后端(8787)与前端(5173)
 
 1. **注册管理员** —— 首次访问时注册页会提示「首位用户将成为管理员」，无需邀请码。
 2. **接入上游** —— 进入「管理后台 → 提供商」，先选择 OpenAI 兼容、Anthropic Messages 或 Gemini 原生协议，再填写 Base URL + API Key 并点「测试连接」「同步全部」。OpenAI 兼容地址通常带 `/v1`；Anthropic 可直接填官方根地址 `https://api.anthropic.com`，也兼容已带 `/v1` 的网关地址；Gemini 可直接填官方根地址 `https://generativelanguage.googleapis.com`，也兼容已带 `/v1beta` 的网关地址（网关不提供模型目录时可在「模型」页手动添加，如 `gemini-helium`）。
-3. **配置模型** —— 在「模型」页调整能力、默认参数、思考等级和中文说明。Responses、Anthropic 和 Gemini 思考模型还可开启「回传提供商私有上下文」。手动新建时可先填模型 ID 或先选供应商。切换型号会更新自动填入的预设，保留手动编辑过的高级 JSON。
+3. **配置模型** —— 在「模型」页调整能力、默认参数、思考等级和中文说明。Responses、Anthropic 和 Gemini 模型还可开启「回传提供商私有上下文」。手动新建时可先填模型 ID 或先选供应商。切换型号会更新自动填入的预设，保留手动编辑过的高级 JSON。
    - **OpenAI Responses** 支持 [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter)。在「能力参数」勾选「代码执行」，再按需设置「默认开启代码执行」。新建 GPT-6.2 Sol、GPT-6 Luna 等已确认支持的型号时默认开启，其他兼容型号可手动启用。已有模型仅在高级 JSON 已配置 `code_interpreter` 时沿用开启状态。默认使用自动容器，调用沙箱可能产生额外费用。可以查看上游随响应返回的图片，暂不支持下载容器文件。Chat Completions 无此开关。
+   - 要让 **Responses 在后续对话中参考工具结果**，请在「能力参数」中打开「回传提供商私有上下文」（默认关闭）。开启后，保留在对话上下文里的新调用会带上沙箱代码、运行日志、容器标识和网页检索记录，即使下一轮关闭工具也能参考历史结果。回传会增加输入用量，不能恢复旧消息中未保存的调用。工具图片仍按附件选择发送。
    - **Anthropic** 优先采用目录报告的输出上限。Claude 5.5 和 Fable 5.2 默认填入 `128000`，思考与正文共用这份预算。发送时会把 `max_output_tokens` 映射为 `max_tokens`。高级 JSON 可配置缓存、思考、搜索、网页抓取和代码执行。支持在代码中调用工具的模型默认通过沙箱检索，Haiku 4.5 可独立运行代码，搜索与抓取由模型直接调用。
    - **Gemini** 在「挑选模型」或「同步全部」时可选择接口，也可以在「模型 → 基本信息 → Gemini 接口」里切换。默认使用 Interactions，已有配置保持不变。「同步全部」跳过已有的上游型号、专用语音合成和 Live 型号。要并排使用同一型号的两种接口，可用「挑选模型」再次添加，并为它们设置不同的显示名称。
    - **高级 JSON** 随接口和型号预填。以 Gemini Helium 为例，Interactions 使用 `generation_config.thinking_summaries` 和带 `type` 的工具，generateContent 的默认模板如下。可在「请求预览」查看当前档位、开关和附件对应的实际请求。两种接口都沿用上游默认输出上限。
@@ -457,7 +458,7 @@ HappyChat 不依赖这两项检测：业务接口都要求登录，数据库访�
 
 - **Artifacts 使用回答里的代码块**：模型在正文中输出 ```` ```artifact ```` 代码块，独立的 ```` ```svg ```` 代码块同样支持预览，前端统一放进 `sandbox="allow-scripts allow-downloads allow-forms"`（不给同源权限）的 iframe 运行，组件可以下载页内生成的文件，表单只触发脚本事件、不会真正提交。组件内 CSP 限制网络访问，宿主页面用 `frame-src 'self'` 拦下 iframe 的外部跳转。一次请求即可完成，各对话接口与兼容网关通用；源码随历史原样回传，模型下一轮可以直接修改上一版 Artifact。内容一律按不可信代码处理，隔离边界与浏览器限制见 [工程文档](docs/architecture.md#12-已知限制--风险点--todo务必读)。
 
-- **本地上下文重放**：按聊天的保留规则选取当前分支历史，再读取附件并构建请求（OpenAI 路径的 `store` 默认 false，不依赖 `previous_response_id`）。规则只影响请求，不删除历史或原文件；手选其他分支附件只带入文件，不恢复那条分支的文字。Responses 私有 reasoning item 单轮超过 256KB 时放弃保存；Anthropic 原样保存完整 assistant content blocks，发送时会跳过空白文本块和由此变空的消息，避免取消生成后无法继续对话。只有保留轮次内、Provider / Base URL / 上游模型 id 完全匹配的私有上下文才注入；同一轮的 `pause_turn` 续跑由引擎直接处理。
+- **本地上下文重放**：按聊天的保留规则选取当前分支历史，再读取附件并构建请求（OpenAI 路径的 `store` 默认 false，不依赖 `previous_response_id`）。规则只影响请求，不删除历史或原文件；手选其他分支附件只带入文件，不恢复那条分支的文字。Responses 的推理和工具私有记录单轮合计超过 256KB 时整轮放弃保存；Anthropic 原样保存完整 assistant content blocks，发送时会跳过空白文本块和由此变空的消息，避免取消生成后无法继续对话。只有保留轮次内、Provider / Base URL / 上游模型 id 完全匹配的私有上下文才注入；同一轮的 `pause_turn` 续跑由引擎直接处理。
 - **进程内续传**：续传基于进程内 RunManager + `run_events` 持久化；进程重启会把未完成的生成标记为「已中断」。这是用「无 worker / 无 Redis」换来的简单性。
 - **费用按请求汇率结算，金额额度事后判定**：先选计费时段，再按单次输入总量选上下文档位，保存原币费用与美元 / 人民币折算金额；重试和续跑分别选档。没有汇率快照的旧美元记录使用首次持久化的固定汇率，页面可查看此基准。汇率服务失败时沿用最近成功值；首次无汇率时人民币计价或人民币额度请求在调用模型前提示重试。额度从用量日志聚合，不维护计数器；金额额度响应结束后才知道真实费用，剩余额度很少时仍可能放行一次并超支。请求次数额度包含在途任务。
 - **附件内联 base64**：跳过 Files API，只有本次选中的附件才读盘并内联发送。不在应用里固化上游的文件大小或请求体容量上限，上游拒绝时显示错误，用户可调整携带内容。仍校验附件归属、可读取性、模型能力和协议支持的内容类型；Anthropic 图片支持 PNG/JPEG/GIF/WEBP，文件支持 PDF 与纯文本（含 Markdown、CSV、代码，不含 RTF）；Word / PowerPoint 在开启转 PDF 时上传即转换，表格等其他 Office 文件仍需自行转换。该限制已于 2026-10-07 核对 [Anthropic 官方文件文档](https://platform.claude.com/docs/en/build-with-claude/files#working-with-other-file-formats)。面板中的大小是原文件合计，不是编码后请求体大小。

@@ -63,7 +63,7 @@ describe('buildInput', () => {
   })
 
   it('replays reasoning items verbatim before their assistant message', () => {
-    const reasoningItems = [
+    const responsesReplayItems = [
       {
         id: 'reasoning-1',
         type: 'reasoning',
@@ -84,12 +84,12 @@ describe('buildInput', () => {
       {
         role: 'assistant',
         content: [{ type: 'output_text', text: '最终回答' }],
-        reasoningItems,
+        responsesReplayItems,
       },
     ])
 
     expect(input).toEqual([
-      ...reasoningItems,
+      ...responsesReplayItems,
       {
         type: 'message',
         role: 'assistant',
@@ -97,8 +97,8 @@ describe('buildInput', () => {
         content: [{ type: 'output_text', text: '最终回答', annotations: [] }],
       },
     ])
-    expect(input[0]).toBe(reasoningItems[0])
-    expect(input[1]).toBe(reasoningItems[1])
+    expect(input[0]).toBe(responsesReplayItems[0])
+    expect(input[1]).toBe(responsesReplayItems[1])
   })
 
   it('replays reasoning, commentary, and final answer as three ordered items with echoed phases', () => {
@@ -106,7 +106,7 @@ describe('buildInput', () => {
     const input = buildInput([
       {
         role: 'assistant',
-        reasoningItems: [reasoningItem],
+        responsesReplayItems: [reasoningItem],
         processSteps: [{ kind: 'commentary', text: '我正在核对资料。' }],
         content: [{ type: 'output_text', text: '这是最终回答。', phase: 'final_answer' }],
       },
@@ -215,7 +215,7 @@ describe('buildInput', () => {
       [
         {
           role: 'assistant',
-          reasoningItems: [
+          responsesReplayItems: [
             { type: 'reasoning', id: 'reasoning-image', encrypted_content: 'cipher' },
           ],
           content: [

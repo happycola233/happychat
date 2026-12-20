@@ -28,7 +28,9 @@ import type {
   AnthropicReplayContextV1,
   GeminiReplayContextV1,
   ProviderReplayContext,
+  ResponsesReplayContextV1,
 } from '../provider/reasoning-replay'
+import type { UpstreamOutputItem } from '../provider/upstream-types'
 import { buildPath, getConversationMessages, getOwnedConversation } from '../services/conversations'
 import { getRunnableModel, type RunnableModel } from '../services/models'
 import { freezeRunPricing } from '../services/model-pricing'
@@ -191,9 +193,19 @@ function replayContextFromSameSource(args: ReplaySelectionArgs): Record<string, 
   return args.context
 }
 
-export function selectReasoningReplayItems(args: ReplaySelectionArgs): unknown[] | undefined {
+export function selectResponsesReplayItems(
+  args: ReplaySelectionArgs,
+): ResponsesReplayContextV1['items'] | undefined {
   const context = replayContextFromSameSource(args)
-  return context && Array.isArray(context.items) ? context.items : undefined
+  // Responses 的 V1 沿用历史结构，其他协议均有自己的 protocol 标识。
+  if (!context || context.protocol !== undefined || !Array.isArray(context.items)) return
+  if (
+    !context.items.every(
+      (item): item is UpstreamOutputItem => isRecord(item) && typeof item.type === 'string',
+    )
+  )
+    return
+  return context.items
 }
 
 /** Anthropic 原始 content[]。 */
@@ -432,9 +444,9 @@ async function createAssistantAndRun(opts: {
           providerBaseUrl: route.provider.baseUrl,
           upstreamModelId: route.upstreamModelId,
         }
-        const reasoningItems =
+        const responsesReplayItems =
           model.kind === 'responses' && m.role === 'assistant'
-            ? selectReasoningReplayItems(replaySource)
+            ? selectResponsesReplayItems(replaySource)
             : undefined
         const anthropicContent =
           model.kind === 'anthropic' && m.role === 'assistant'
@@ -453,7 +465,7 @@ async function createAssistantAndRun(opts: {
           content: m.content,
           processSteps: processStepsOf(m),
           runtimeContext: m.runtimeContext,
-          ...(reasoningItems ? { reasoningItems } : {}),
+          ...(responsesReplayItems ? { responsesReplayItems } : {}),
           ...(anthropicContent ? { anthropicContent } : {}),
           ...(geminiSteps ? { geminiSteps } : {}),
           ...(geminiParts ? { geminiParts } : {}),

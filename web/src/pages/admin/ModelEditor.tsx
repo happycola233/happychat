@@ -987,7 +987,9 @@ function ModelEditorForm({
               />
             )}
 
-            {(isNativeModelKind(kind) || (kind === 'responses' && caps.reasoning)) && (
+            {(isNativeModelKind(kind) ||
+              (kind === 'responses' &&
+                (caps.reasoning || caps.code_execution || caps.web_search))) && (
               <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800">
                 <ToggleRow
                   label="回传提供商私有上下文"
@@ -1004,7 +1006,7 @@ function ModelEditorForm({
                         开启该选项有助于保持多轮思考与搜索连续并提高缓存命中；关闭后普通对话仍可继续，但后续可能丢失旧搜索上下文、重复搜索。
                       </>
                     ) : (
-                      '开启后，思考模型的加密推理上下文（encrypted_content）将随对话历史回传上游，可提升多轮推理连贯性与缓存命中，但会增大请求体与输入 token。'
+                      '开启后保存加密推理、搜索记录、沙箱代码和运行日志。使用同一供应商、接口地址和上游模型时，后续对话可参考这些记录，也可能复用仍在运行的沙箱。回传历史会增加输入用量。'
                     )
                   }
                   checked={replayProviderContext}

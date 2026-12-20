@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ModelParams } from '@shared/types/domain'
 import type { UpstreamResponse } from '../provider/upstream-types'
-import { buildReasoningReplayContext } from './reasoning-replay-capture'
+import { buildResponsesReplayContext } from './reasoning-replay-capture'
 
 const provider = { id: 'provider-1', baseUrl: 'https://example.test/v1' }
 const model = {
@@ -25,8 +25,8 @@ const response: UpstreamResponse = {
   reasoning: { context: 'all_turns' },
 }
 
-function capture(overrides: Partial<Parameters<typeof buildReasoningReplayContext>[0]> = {}) {
-  return buildReasoningReplayContext({
+function capture(overrides: Partial<Parameters<typeof buildResponsesReplayContext>[0]> = {}) {
+  return buildResponsesReplayContext({
     runId: 'run-1',
     terminalState: 'completed',
     model,
@@ -36,7 +36,7 @@ function capture(overrides: Partial<Parameters<typeof buildReasoningReplayContex
   })
 }
 
-describe('reasoning replay capture', () => {
+describe('Responses replay capture', () => {
   it('keeps terminal reasoning items verbatim with the source snapshot and echoed context', () => {
     const context = capture()
 
@@ -65,6 +65,32 @@ describe('reasoning replay capture', () => {
 
   it('captures a completed part from an incomplete terminal response', () => {
     expect(capture({ terminalState: 'incomplete' })?.items).toEqual([reasoningItem])
+  })
+
+  it('关闭思考仍保留已结束的工具和错误日志，不回放未结束或缺少标识的工具', () => {
+    const code = {
+      id: 'ci_1',
+      type: 'code_interpreter_call',
+      container_id: 'container-1',
+      status: 'failed',
+      code: '1 / 0',
+      outputs: [{ type: 'logs', logs: 'ZeroDivisionError\n' }],
+    }
+    const response = {
+      output: [
+        reasoningItem,
+        { ...code, created_by: 'assistant' },
+        { ...code, id: 'ci_2', status: 'in_progress' },
+        { ...code, id: 'ci_3', container_id: undefined },
+        { id: 'fc_1', type: 'function_call', status: 'completed' },
+        { id: 'ws_1', type: 'web_search_call', status: 'searching' },
+      ],
+    }
+    expect(capture({ response, requestParams: { reasoning_effort: 'none' } })?.items).toEqual([
+      code,
+    ])
+    expect(capture({ response, model: { ...model, replayProviderContext: false } })).toBeNull()
+    expect(capture({ response, terminalState: 'failed' })).toBeNull()
   })
 
   it('drops the whole context above 256KB and warns with the run id', () => {

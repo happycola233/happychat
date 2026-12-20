@@ -1,5 +1,12 @@
-import type { ContentPart, ProcessStep, Role, SearchAction } from '@shared/types/domain'
+import type {
+  AssistantPhase,
+  ContentPart,
+  ProcessStep,
+  Role,
+  SearchAction,
+} from '@shared/types/domain'
 import { commentaryTextsOf } from '@shared/util/processTrack'
+import type { ResponsesReplayContextV1 } from './reasoning-replay'
 
 export interface PathMessage {
   role: Role
@@ -11,8 +18,8 @@ export interface PathMessage {
   webSearchActions?: SearchAction[] | null
   /** 用户消息创建时冻结的运行环境；数据库内部字段，不进入普通消息 DTO。 */
   runtimeContext?: string | null
-  /** 服务端提存的 Responses reasoning items；仅在来源门控通过后传入本纯构建函数。 */
-  reasoningItems?: unknown[]
+  /** 仅在来源门控通过后传入，含推理、服务端工具及穿插其中的消息位置。 */
+  responsesReplayItems?: ResponsesReplayContextV1['items']
   /** 来源门控通过后的 Anthropic assistant 原始 content blocks。 */
   anthropicContent?: Record<string, unknown>[]
   /** 来源门控通过后的 Gemini Interactions 模型侧原始 steps（含思考签名与工具调用）。 */
@@ -26,6 +33,37 @@ export interface ResolvedAttachment {
   mime: string
   filename: string
   kind: 'image' | 'file'
+}
+
+function assistantMessage(text: string, phase?: AssistantPhase) {
+  return {
+    type: 'message',
+    role: 'assistant',
+    status: 'completed',
+    ...(phase ? { phase } : {}),
+    content: [{ type: 'output_text', text, annotations: [] }],
+  }
+}
+
+/** 推理和工具之间可能穿插进度说明。只用当前选择的可见文本填充位置，不重发原始附件引用。 */
+function assistantHistory(message: PathMessage): unknown[] {
+  const commentary = commentaryTextsOf(message).map((text) => assistantMessage(text, 'commentary'))
+  const answers = message.content.flatMap((part) =>
+    part.type === 'output_text' && (part.text || !commentary.length)
+      ? [assistantMessage(part.text, part.phase)]
+      : [],
+  )
+  const history: unknown[] = []
+  for (const item of message.responsesReplayItems ?? []) {
+    if (item.type !== 'message') {
+      history.push(item)
+      continue
+    }
+    const visible = item.phase === 'commentary' ? commentary.shift() : answers.shift()
+    if (visible) history.push(visible)
+  }
+  // 没有私有记录或旧记录只包含 reasoning 时，仍按进度说明、终答的顺序回放。
+  return [...history, ...commentary, ...answers]
 }
 
 /**
@@ -53,34 +91,7 @@ export function buildInput(
     }
 
     if (m.role === 'assistant') {
-      // reasoning item 必须保持上游原样，并位于同轮合成 assistant message 之前。
-      // 是否允许重放由 prepare.ts 负责；本函数只保持 input[] 的稳定顺序。
-      if (m.reasoningItems) items.push(...m.reasoningItems)
-      const commentaryTexts = commentaryTextsOf(m)
-      for (const text of commentaryTexts) {
-        items.push({
-          type: 'message',
-          role: 'assistant',
-          status: 'completed',
-          phase: 'commentary',
-          content: [{ type: 'output_text', text, annotations: [] }],
-        })
-      }
-      const outputParts = m.content.filter(
-        (part): part is Extract<ContentPart, { type: 'output_text' }> =>
-          part.type === 'output_text',
-      )
-      for (const part of outputParts) {
-        // 只有 commentary 的历史不能凭空追加空终答；其他空消息保持旧行为。
-        if (!part.text && commentaryTexts.length > 0) continue
-        items.push({
-          type: 'message',
-          role: 'assistant',
-          status: 'completed',
-          ...(part.phase ? { phase: part.phase } : {}),
-          content: [{ type: 'output_text', text: part.text, annotations: [] }],
-        })
-      }
+      items.push(...assistantHistory(m))
       const generatedImages = m.content.filter(
         (part): part is Extract<ContentPart, { type: 'image_result' }> =>
           part.type === 'image_result',

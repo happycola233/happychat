@@ -35,6 +35,11 @@ function sanitizeOutputItem(item: unknown): unknown {
     // 代码和日志已进入过程轨，图片通过附件下发。终态不再携带容器标识和原始 outputs。
     return { type: item.type, id: item.id, status: item.status }
   }
+  if (item.type === 'web_search_call' && 'results' in item) {
+    // 过程轨只消费 action，原始检索结果留给服务端重放。
+    const { results: _results, ...visible } = item
+    return visible
+  }
   if (item.type === 'message' && Array.isArray(item.content)) {
     const original = item.content
     const content = original.map(sanitizeContentPart)

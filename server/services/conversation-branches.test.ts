@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ContentPart, MessageStatus } from '@shared/types/domain'
-import type { ReasoningReplayContextV1 } from '../provider/reasoning-replay'
+import type { ResponsesReplayContextV1 } from '../provider/reasoning-replay'
 
 let tmpDir: string
 let dbClient: typeof import('../db/client')
@@ -95,7 +95,7 @@ async function addMessage(input: {
   modelId?: string | null
   runtimeContext?: string | null
   reasoningSummary?: string | null
-  providerReplayContext?: ReasoningReplayContextV1 | null
+  providerReplayContext?: ResponsesReplayContextV1 | null
 }) {
   const [message] = await dbClient.db
     .insert(schema.messages)

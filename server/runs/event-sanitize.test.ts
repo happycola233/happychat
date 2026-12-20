@@ -154,10 +154,14 @@ describe('sanitizeEventData', () => {
           { type: 'thinking', signature: 'signature-1' },
           { type: 'redacted_thinking', data: 'redacted-1' },
           { citations: [{ encrypted_index: 'citation-1' }] },
+          { type: 'code_interpreter_call', container_id: 'container-1' },
           { encrypted_content: null },
         ],
       }),
-    ).toEqual(['cipher-1', 'cipher-2', 'signature-1', 'redacted-1', 'citation-1'])
+    ).toEqual(['cipher-1', 'cipher-2', 'signature-1', 'redacted-1', 'citation-1', 'container-1'])
+    expect(redactProviderOpaqueContent('{"container_id":"container-1"}')).toBe(
+      '{"container_id":null}',
+    )
     expect(redactProviderOpaqueContent('{"encrypted_content":"cipher-1"}')).toBe(
       '{"encrypted_content":null}',
     )

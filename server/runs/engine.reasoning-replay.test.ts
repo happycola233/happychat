@@ -197,6 +197,10 @@ describe('runEngine Code Interpreter', () => {
         .get()!
       const execution = { language: 'python', code: 'print(42)', output: '42' }
       expect(saved.processSteps).toEqual([{ kind: 'code', execution }])
+      expect(saved.providerReplayContext).toMatchObject({
+        items: [{ ...call, outputs: [call.outputs[0]] }],
+      })
+      expect(JSON.stringify(saved.providerReplayContext)).not.toMatch(/data:image|private-image/)
       expect(saved.content).toMatchObject([
         { type: 'output_text', text: '42' },
         { type: 'image_result', placement: { kind: 'code', codeIndex: 0 } },
@@ -443,6 +447,9 @@ describe('runEngine reasoning replay privacy and terminal handling', () => {
     })
     expect(storedMessage).toMatchObject({
       content: [{ type: 'output_text', text: '最终回答。', phase: 'final_answer' }],
+      providerReplayContext: {
+        items: [firstReasoning, { type: 'message', phase: 'commentary' }, search],
+      },
       processSteps: [
         { kind: 'reasoning', text: '思考一' },
         { kind: 'commentary', text: '正在查资料。' },
