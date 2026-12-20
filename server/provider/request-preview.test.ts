@@ -16,18 +16,18 @@ const parsePreview = (input: Record<string, unknown>) =>
   requestPreviewSchema.parse({ route: { providerId: 'provider-demo' }, ...input })
 
 describe('upstream request preview', () => {
-  it('Responses 预览按会话开关显示 Python 沙箱，携带 PDF 时仍可使用', () => {
+  it('Responses 预览默认不启用沙箱，手动开启后携带 PDF 仍可使用', () => {
     const modelId = 'gpt-6-luna'
     const model = { ...baseModel, modelId, ...openAITextModelDefaults(modelId, 'responses') }
-    const preview = buildRequestPreview(provider, parsePreview({ model, includeFile: true }))
-    expect(preview.body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
-    expect(preview.body.include).toEqual(['code_interpreter_call.outputs'])
-    const disabled = buildRequestPreview(
+    const preview = buildRequestPreview(provider, parsePreview({ model }))
+    expect(preview.body).not.toHaveProperty('tools')
+    expect(preview.body).not.toHaveProperty('include')
+    const enabled = buildRequestPreview(
       provider,
-      parsePreview({ model, userParams: { code_execution: false } }),
+      parsePreview({ model, includeFile: true, userParams: { code_execution: true } }),
     )
-    expect(disabled.body).not.toHaveProperty('tools')
-    expect(disabled.body).not.toHaveProperty('include')
+    expect(enabled.body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
+    expect(enabled.body.include).toEqual(['code_interpreter_call.outputs'])
     expect(openAITextModelDefaults(modelId, 'chat').capabilities.code_execution).toBe(false)
   })
 

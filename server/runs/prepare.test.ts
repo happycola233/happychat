@@ -1143,6 +1143,7 @@ describe('prepareRun active leaf', () => {
     const { userId, modelId } = await createRunnableModel({
       ...inferModelDefaults('gpt-6.2-sol'),
       defaultWebSearch: true,
+      defaultCodeExecution: true,
       replayProviderContext: true,
     })
     const first = assertPrepared(await prepare.prepareRun({ userId, modelId, text: '检索后计算' }))

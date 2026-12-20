@@ -5,7 +5,7 @@ import { modelIdLeaf } from './modelId'
 interface GptModelProfile {
   efforts: readonly string[]
   defaultEffort: string
-  /** 仅为官方型号页确认支持 Code Interpreter 的模型预启用。 */
+  /** 仅为已确认支持 Code Interpreter 的型号预选能力，是否执行由管理员或用户开启。 */
   codeInterpreter?: boolean
 }
 
@@ -90,7 +90,7 @@ export function openAITextModelDefaults(modelId: string, kind: 'responses' | 'ch
     hardParams,
     defaultWebSearch: false,
     defaultXSearch: false,
-    defaultCodeExecution: capabilities.code_execution,
+    defaultCodeExecution: false,
     replayProviderContext: false,
   }
 }

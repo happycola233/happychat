@@ -49,7 +49,7 @@ describe('inferModelDefaults', () => {
       },
       defaultEffort: 'medium',
       defaultWebSearch: false,
-      defaultCodeExecution: true,
+      defaultCodeExecution: false,
       replayProviderContext: false,
       hardParams: { reasoning: { summary: 'auto' } },
     })
@@ -133,12 +133,12 @@ describe('inferModelDefaults', () => {
     expect(body.model).toBe(modelId)
     expect(body.reasoning).toEqual({ effort, summary: 'auto' })
     expect(body).not.toHaveProperty('max_output_tokens')
-    expect(body.tools).toEqual([{ type: 'code_interpreter', container: { type: 'auto' } }])
-    expect(body.include).toEqual(['code_interpreter_call.outputs'])
+    expect(body).not.toHaveProperty('tools')
+    expect(body).not.toHaveProperty('include')
   })
 
   it.each(['gpt-5.4-pro', 'gpt-5.3-codex', 'gpt-6.2-sol-preview', 'xai/grok-4', 'other'])(
-    '不给 %s 自动开启 OpenAI 代码解释器',
+    '不为 %s 预选 OpenAI 代码执行能力',
     (modelId) => {
       expect(inferModelDefaults(modelId)).toMatchObject({
         capabilities: { code_execution: false },

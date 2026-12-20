@@ -216,7 +216,7 @@ npm run dev                 # 同时启动后端(8787)与前端(5173)
 1. **注册管理员** —— 首次访问时注册页会提示「首位用户将成为管理员」，无需邀请码。
 2. **接入上游** —— 进入「管理后台 → 提供商」，先选择 OpenAI 兼容、Anthropic Messages 或 Gemini 原生协议，再填写 Base URL + API Key 并点「测试连接」「同步全部」。OpenAI 兼容地址通常带 `/v1`；Anthropic 可直接填官方根地址 `https://api.anthropic.com`，也兼容已带 `/v1` 的网关地址；Gemini 可直接填官方根地址 `https://generativelanguage.googleapis.com`，也兼容已带 `/v1beta` 的网关地址（网关不提供模型目录时可在「模型」页手动添加，如 `gemini-helium`）。
 3. **配置模型** —— 在「模型」页调整能力、默认参数、思考等级和中文说明。Responses、Anthropic 和 Gemini 模型还可开启「回传提供商私有上下文」。手动新建时可先填模型 ID 或先选供应商。切换型号会更新自动填入的预设，保留手动编辑过的高级 JSON。
-   - **OpenAI Responses** 支持 [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter)。在「能力参数」勾选「代码执行」，再按需设置「默认开启代码执行」。新建 GPT-6.2 Sol、GPT-6 Luna 等已确认支持的型号时默认开启，其他兼容型号可手动启用。已有模型仅在高级 JSON 已配置 `code_interpreter` 时沿用开启状态。默认使用自动容器，调用沙箱可能产生额外费用。可以查看上游随响应返回的图片，暂不支持下载容器文件。Chat Completions 无此开关。
+   - **OpenAI Responses** 支持 [Code Interpreter](https://developers.openai.com/api/docs/guides/tools-code-interpreter)。新建或从供应商同步的模型默认关闭代码执行。GPT-6.2 Sol、GPT-6 Luna 等支持沙箱的型号会预选「代码执行」能力，用户可在聊天中手动开启。管理员可在「能力参数」中设置「默认开启代码执行」。已有模型和导入时明确指定的配置保持不变。默认使用自动容器，调用沙箱可能产生额外费用。可以查看上游随响应返回的图片，暂不支持下载容器文件。Chat Completions 无此开关。
    - 要让 **Responses 在后续对话中参考工具结果**，请在「能力参数」中打开「回传提供商私有上下文」（默认关闭）。开启后，保留在对话上下文里的新调用会带上沙箱代码、运行日志、容器标识和网页检索记录，即使下一轮关闭工具也能参考历史结果。回传会增加输入用量，不能恢复旧消息中未保存的调用。工具图片仍按附件选择发送。
    - **Anthropic** 优先采用目录报告的输出上限。Claude 5.5 和 Fable 5.2 默认填入 `128000`，思考与正文共用这份预算。发送时会把 `max_output_tokens` 映射为 `max_tokens`。高级 JSON 可配置缓存、思考、搜索、网页抓取和代码执行。支持在代码中调用工具的模型默认通过沙箱检索，Haiku 4.5 可独立运行代码，搜索与抓取由模型直接调用。
    - **Gemini** 在「挑选模型」或「同步全部」时可选择接口，也可以在「模型 → 基本信息 → Gemini 接口」里切换。默认使用 Interactions，已有配置保持不变。「同步全部」跳过已有的上游型号、专用语音合成和 Live 型号。要并排使用同一型号的两种接口，可用「挑选模型」再次添加，并为它们设置不同的显示名称。

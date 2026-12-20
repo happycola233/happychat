@@ -273,10 +273,11 @@ function ModelEditorForm({
   })
   const [defaultWebSearch, setDefaultWebSearch] = useState(model?.defaultWebSearch ?? false)
   const [defaultXSearch, setDefaultXSearch] = useState(model?.defaultXSearch ?? false)
-  // 新模型在具备代码执行能力时默认开启，保存时按能力位收敛。
-  const [defaultCodeExecution, setDefaultCodeExecution] = useState(
-    model?.defaultCodeExecution ?? true,
+  // 新建时默认值跟随线路协议，已保存或手动选择的值优先。
+  const [codeExecutionDefaultOverride, setCodeExecutionDefaultOverride] = useState(
+    model?.defaultCodeExecution,
   )
+  const defaultCodeExecution = codeExecutionDefaultOverride ?? isNativeModelKind(kind)
   const [replayProviderContext, setReplayProviderContext] = useState(
     model?.replayProviderContext ?? false,
   )
@@ -1034,7 +1035,7 @@ function ModelEditorForm({
                       : '模型可在上游沙箱中运行代码、读写文件，并在代码里批量调用联网搜索与网页抓取。用户可在输入区随时开关。'
                 }
                 checked={defaultCodeExecution}
-                onChange={setDefaultCodeExecution}
+                onChange={setCodeExecutionDefaultOverride}
               />
             )}
 

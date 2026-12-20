@@ -151,6 +151,20 @@ function newModelEditor(protocol: ProviderDTO['protocol']) {
 }
 
 describe('ModelsPage model actions', () => {
+  it.each([
+    ['openai', 'gpt-6.2-sol', false],
+    ['anthropic', 'claude-sonnet-5', true],
+    ['gemini', 'gemini-helium', true],
+  ] as const)('新建 %s 模型时按协议设置代码执行默认值，允许手动切换', (protocol, id, enabled) => {
+    const { container, modelId, fill, selectProvider } = newModelEditor(protocol)
+    fill(modelId, id)
+    selectProvider()
+    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="默认开启代码执行"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe(String(enabled))
+    act(() => toggle.click())
+    expect(toggle.getAttribute('aria-checked')).toBe(String(!enabled))
+  })
+
   it('选好 Anthropic 线路后立即按型号更新强度、输出预算和工具，保留自定义参数', () => {
     const { container, modelId, json, efforts, fill, selectProvider } = newModelEditor('anthropic')
     selectProvider()

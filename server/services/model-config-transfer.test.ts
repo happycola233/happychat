@@ -167,7 +167,13 @@ describe('模型配置导入导出', () => {
       doc([
         { modelId: 'gpt-6.3-astra', routes },
         { modelId: 'gpt-6.2-sol', kind: 'chat', routes },
-        { modelId: 'gpt-6-luna', defaultEffort: 'max', hardParams: null, routes },
+        {
+          modelId: 'gpt-6-luna',
+          defaultEffort: 'max',
+          defaultCodeExecution: true,
+          hardParams: null,
+          routes,
+        },
         { modelId: 'gpt-6.1-terra', allowedEfforts: ['none', 'high'], routes },
       ]),
       'apply',
@@ -177,8 +183,9 @@ describe('模型配置导入导出', () => {
     expect(astra).toMatchObject({
       kind: 'responses',
       defaultEffort: 'medium',
+      defaultCodeExecution: false,
       hardParams: { reasoning: { summary: 'auto' } },
-      capabilities: { reasoning: true, web_search: true },
+      capabilities: { reasoning: true, web_search: true, code_execution: true },
     })
     expect(sol).toMatchObject({
       kind: 'chat',
@@ -195,6 +202,7 @@ describe('模型配置导入导出', () => {
     expect(storedModel(luna!.id)).toMatchObject({
       displayName: 'Luna',
       defaultEffort: 'max',
+      defaultCodeExecution: true,
       hardParams: null,
     })
   })
